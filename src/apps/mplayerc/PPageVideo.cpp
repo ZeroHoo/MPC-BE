@@ -588,7 +588,12 @@ void CPPageVideo::OnVideoRenderPropClick()
 	CComPtr<IBaseFilter> pBF;
 	CComQIPtr<ISpecifyPropertyPages> pSPP = FindFilter(clsid, AfxGetMainFrame()->m_pGB);
 	if (!pSPP) {
-		pBF.CoCreateInstance(clsid); pSPP = pBF;
+		if (clsid == CLSID_MPCVR) {
+			CreateMpcvrInstance(__uuidof(IBaseFilter), (void**)&pBF);
+		} else {
+			pBF.CoCreateInstance(clsid);
+		}
+		pSPP = pBF;
 	}
 	if (pSPP) {
 		CComPropertySheet ps(ResStr(IDS_PROPSHEET_PROPERTIES), this);

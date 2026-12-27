@@ -246,7 +246,7 @@ STDMETHODIMP CMPCVRAllocatorPresenter::CreateRenderer(IUnknown** ppRenderer)
 	CheckPointer(ppRenderer, E_POINTER);
 	ASSERT(!m_pMPCVR);
 
-	HRESULT hr = m_pMPCVR.CoCreateInstance(CLSID_MPCVR, GetOwner());
+	HRESULT hr = CreateMpcvrInstance(__uuidof(IUnknown), (void**)&m_pMPCVR, GetOwner());
 	if (FAILED(hr)) {
 		return hr;
 	}

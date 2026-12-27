@@ -101,8 +101,9 @@ extern REFERENCE_TIME		StringToReftime(LPCWSTR strVal);
 extern REFERENCE_TIME		StringToReftime2(LPCWSTR strVal);
 
 extern CStringW			GetFriendlyName(CStringW DisplayName);
-extern HRESULT			LoadExternalObject(LPCWSTR path, REFCLSID clsid, REFIID iid, void** ppv);
+extern HRESULT			LoadExternalObject(LPCWSTR path, REFCLSID clsid, REFIID iid, void** ppv, LPUNKNOWN pUnkOuter = nullptr);
 extern HRESULT			LoadExternalFilter(LPCWSTR path, REFCLSID clsid, IBaseFilter** ppBF);
+extern HRESULT			CreateMpcvrInstance(REFIID iid, void** ppv, LPUNKNOWN pUnkOuter = nullptr);
 extern HRESULT			LoadExternalPropertyPage(IPersist* pP, REFCLSID clsid, IPropertyPage** ppPP);
 extern void				UnloadExternalObjects();
 

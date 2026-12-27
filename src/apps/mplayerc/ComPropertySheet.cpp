@@ -124,12 +124,12 @@ int CComPropertySheet::AddPages(ISpecifyPropertyPages* pSPP)
 			hr = pSPP2->CreatePage(caGUID.pElems[i], &pPage);
 		}
 
-		if (FAILED(hr) && !pPage) {
-			hr = pPage.CoCreateInstance(caGUID.pElems[i]);
-		}
-
 		if (FAILED(hr) && !pPage && pPersist) {
 			hr = LoadExternalPropertyPage(pPersist, caGUID.pElems[i], &pPage);
+		}
+
+		if (FAILED(hr) && !pPage) {
+			hr = pPage.CoCreateInstance(caGUID.pElems[i]);
 		}
 
 		if (SUCCEEDED(hr)) {

@@ -433,6 +433,7 @@ IF /I "%NAME%" == "MPC-BE" (
   IF NOT EXIST "%PCKG_NAME%\Lang" MD "%PCKG_NAME%\Lang"
   IF NOT EXIST "%PCKG_NAME%\Shaders" MD "%PCKG_NAME%\Shaders"
   IF NOT EXIST "%PCKG_NAME%\Shaders11" MD "%PCKG_NAME%\Shaders11"
+  IF NOT EXIST "%PCKG_NAME%\Filters" MD "%PCKG_NAME%\Filters"
   IF /I "%ARCH%" == "x64" (
     IF NOT EXIST "%PCKG_NAME%\LSFG" MD "%PCKG_NAME%\LSFG"
     COPY /Y /V "..\distrib\LSFG\README.txt"                "%PCKG_NAME%\LSFG\README.txt" >NUL
@@ -440,14 +441,17 @@ IF /I "%NAME%" == "MPC-BE" (
     COPY /Y /V "%~1_%ARCH%\MPCBEShellExt64.dll"            "%PCKG_NAME%\MPCBEShellExt64.dll" >NUL
     COPY /Y /V "..\distrib\MPC_components\DirectX\x64\d3dcompiler_47.dll" "%PCKG_NAME%\d3dcompiler_47.dll" >NUL
     COPY /Y /V "..\distrib\MPC_components\DirectX\x64\d3dx9_43.dll"       "%PCKG_NAME%\d3dx9_43.dll" >NUL
+    COPY /Y /V "..\distrib\MPC_components\MpcVideoRenderer\MpcVideoRenderer64.ax" "%PCKG_NAME%\Filters\MpcVideoRenderer64.ax" >NUL
     COPY /Y /V "..\distrib\VisualElements\mpc-be64.VisualElementsManifest.xml" "%PCKG_NAME%" >NUL
   ) ELSE (
     COPY /Y /V "%~1_%ARCH%\mpc-be.exe"                     "%PCKG_NAME%\mpc-be.exe" >NUL
     COPY /Y /V "%~1_%ARCH%\MPCBEShellExt.dll"              "%PCKG_NAME%\MPCBEShellExt.dll" >NUL
     COPY /Y /V "..\distrib\MPC_components\DirectX\x86\d3dcompiler_47.dll" "%PCKG_NAME%\d3dcompiler_47.dll" >NUL
     COPY /Y /V "..\distrib\MPC_components\DirectX\x86\d3dx9_43.dll"       "%PCKG_NAME%\d3dx9_43.dll" >NUL
+    COPY /Y /V "..\distrib\MPC_components\MpcVideoRenderer\MpcVideoRenderer.ax" "%PCKG_NAME%\Filters\MpcVideoRenderer.ax" >NUL
     COPY /Y /V "..\distrib\VisualElements\mpc-be.VisualElementsManifest.xml" "%PCKG_NAME%" >NUL
   )
+  COPY /Y /V "..\distrib\Filters\Update_MPCVR.bat" "%PCKG_NAME%\Filters\Update_MPCVR.bat" >NUL
   COPY /Y /V "%~1_%ARCH%\mpciconlib.dll"           "%PCKG_NAME%\mpciconlib.dll" >NUL
   COPY /Y /V "%~1_%ARCH%\Lang\mpcresources.??.dll" "%PCKG_NAME%\Lang\mpcresources.??.dll" >NUL
   COPY /Y /V "..\distrib\Shaders\*.hlsl"           "%PCKG_NAME%\Shaders\*.hlsl" >NUL

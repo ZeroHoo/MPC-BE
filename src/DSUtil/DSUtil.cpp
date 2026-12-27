@@ -732,8 +732,21 @@ bool IsCLSIDRegistered(const CLSID& clsid)
 	return fRet;
 }
 
+static CStringW GetPortableMpcvrPath()
+{
+#ifdef _WIN64
+	return GetProgramDir() + L"Filters\\MpcVideoRenderer64.ax";
+#else
+	return GetProgramDir() + L"Filters\\MpcVideoRenderer.ax";
+#endif
+}
+
 HRESULT CheckFilterCLSID(const CLSID& clsid)
 {
+	if (clsid == CLSID_MPCVR && ::PathFileExistsW(GetPortableMpcvrPath())) {
+		return S_OK;
+	}
+
 	LPOLESTR pStr = nullptr;
 	if (S_OK == StringFromCLSID(clsid, &pStr) && pStr) {
 		CStringW str_clsid(pStr);
@@ -1290,7 +1303,7 @@ struct ExternalObject {
 
 static std::list<ExternalObject> s_extobjs;
 
-HRESULT LoadExternalObject(LPCWSTR path, REFCLSID clsid, REFIID iid, void** ppv)
+HRESULT LoadExternalObject(LPCWSTR path, REFCLSID clsid, REFIID iid, void** ppv, LPUNKNOWN pUnkOuter)
 {
 	CheckPointer(ppv, E_POINTER);
 
@@ -1316,10 +1329,15 @@ HRESULT LoadExternalObject(LPCWSTR path, REFCLSID clsid, REFIID iid, void** ppv)
 		typedef HRESULT (__stdcall * PDllGetClassObject)(REFCLSID rclsid, REFIID riid, LPVOID* ppv);
 		PDllGetClassObject p = (PDllGetClassObject)GetProcAddress(hInst, "DllGetClassObject");
 
-		if (p && FAILED(hr = p(clsid, iid, ppv))) {
-			CComPtr<IClassFactory> pCF;
-			if (SUCCEEDED(hr = p(clsid, __uuidof(IClassFactory), (void**)&pCF))) {
-				hr = pCF->CreateInstance(nullptr, iid, ppv);
+		if (p) {
+			if (!pUnkOuter) {
+				hr = p(clsid, iid, ppv);
+			}
+			if (FAILED(hr)) {
+				CComPtr<IClassFactory> pCF;
+				if (SUCCEEDED(hr = p(clsid, __uuidof(IClassFactory), (void**)&pCF))) {
+					hr = pCF->CreateInstance(pUnkOuter, iid, ppv);
+				}
 			}
 		}
 	}
@@ -1343,6 +1361,19 @@ HRESULT LoadExternalObject(LPCWSTR path, REFCLSID clsid, REFIID iid, void** ppv)
 HRESULT LoadExternalFilter(LPCWSTR path, REFCLSID clsid, IBaseFilter** ppBF)
 {
 	return LoadExternalObject(path, clsid, __uuidof(IBaseFilter), (void**)ppBF);
+}
+
+HRESULT CreateMpcvrInstance(REFIID iid, void** ppv, LPUNKNOWN pUnkOuter)
+{
+	CheckPointer(ppv, E_POINTER);
+	const CStringW path = GetPortableMpcvrPath();
+	if (::PathFileExistsW(path)) {
+		const HRESULT hr = LoadExternalObject(path, CLSID_MPCVR, iid, ppv, pUnkOuter);
+		if (SUCCEEDED(hr)) {
+			return hr;
+		}
+	}
+	return ::CoCreateInstance(CLSID_MPCVR, pUnkOuter, CLSCTX_INPROC_SERVER, iid, ppv);
 }
 
 HRESULT LoadExternalPropertyPage(IPersist* pP, REFCLSID clsid, IPropertyPage** ppPP)
