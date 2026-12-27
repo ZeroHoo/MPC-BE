@@ -1,4 +1,4 @@
-﻿;
+;
 ; (C) 2009-2025 see Authors.txt
 ;
 ; This file is part of MPC-BE.
@@ -259,6 +259,7 @@ Source: "MPC_components\MpcScriptSource\MpcScriptSource.ax"; DestDir: "{app}\Fil
 Source: "MPC_components\MpcImageSource\MpcImageSource.ax"; DestDir: "{app}\Filters"; Flags: regserver; Components: mpcimagesrc;
 
 #else
+Source: "LSFG\README.txt"; DestDir: "{app}\LSFG"; Flags: ignoreversion; Components: main;
 Source: "MPC_components\IntelMediaSDK\libmfxsw64.dll"; DestDir: "{app}"; Flags: ignoreversion; Components: intel_msdk;
 Source: "MPC_components\MpcVideoRenderer\MpcVideoRenderer64.ax"; DestDir: "{app}\Filters"; Flags: regserver; Components: mpcvr;
 Source: "MPC_components\MpcScriptSource\MpcScriptSource64.ax"; DestDir: "{app}\Filters"; Flags: regserver; Components: mpcscriptsrc;
