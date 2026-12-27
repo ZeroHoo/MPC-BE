@@ -90,11 +90,24 @@ STDMETHODIMP CAsyncFileReader::SyncRead(LONGLONG llPosition, LONG lLength, BYTE*
 	}
 
 	if (m_url.GetLength()) {
+		int retries = 0;
 		auto RetryOnError = [&] {
+			if (retries >= 2) {
+				return false;
+			}
 			const DWORD dwError = GetLastError();
-			if (dwError == ERROR_INTERNET_CONNECTION_RESET
-					|| dwError == ERROR_HTTP_INVALID_SERVER_RESPONSE) {
+			const bool bConnErr = (dwError == ERROR_INTERNET_CONNECTION_RESET
+				|| dwError == ERROR_INTERNET_CONNECTION_ABORTED
+				|| dwError == ERROR_INTERNET_TIMEOUT
+				|| dwError == ERROR_HTTP_INVALID_SERVER_RESPONSE);
+			if (bConnErr || retries == 0) {
+				++retries;
 				if (S_OK == m_HTTPAsync.Seek(llPosition)) {
+					return true;
+				}
+				// Reconnect from original URL to refresh expired Alist/CDN 302 links
+				if (S_OK == m_HTTPAsync.Connect(m_url, http::connectTimeout)
+						&& S_OK == m_HTTPAsync.Seek(llPosition)) {
 					return true;
 				}
 			}
@@ -121,7 +134,12 @@ STDMETHODIMP CAsyncFileReader::SyncRead(LONGLONG llPosition, LONG lLength, BYTE*
 					DLog(L"CAsyncFileReader::SyncRead() : do HTTP seeking from %I64d to %I64d, hr = 0x%08x", m_pos, llPosition, hr);
 #endif
 					if (hr != S_OK) {
-						return hr;
+						if (retries < 1 && S_OK == m_HTTPAsync.Connect(m_url, http::connectTimeout)
+								&& S_OK == m_HTTPAsync.Seek(llPosition)) {
+							++retries;
+						} else {
+							return hr;
+						}
 					}
 				}
 

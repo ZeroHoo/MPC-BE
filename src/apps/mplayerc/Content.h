@@ -43,6 +43,7 @@ namespace Content {
 	constexpr static auto kQTVideoType         = L"video/quicktime";
 	constexpr static auto kRealAudioType       = L"audio/x-pn-realaudio";
 	constexpr static auto kASFVideoType        = L"video/x-ms-wmv";
+	constexpr static auto kWebDavDirectoryType = L"application/x-webdav-directory";
 
 	namespace Online {
 		const bool CheckConnect(const CString& fn);

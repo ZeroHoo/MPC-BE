@@ -29,6 +29,7 @@
 #include "DSUtil/std_helper.h"
 #include "DSUtil/NullRenderers.h"
 #include "DSUtil/FileHandle.h"
+#include "DSUtil/WebDav.h"
 #include "filters/transform/DeCSSFilter/VobFile.h"
 #include <dmodshow.h>
 #include <evr.h>
@@ -364,6 +365,9 @@ HRESULT CFGManager::EnumSourceFilters(LPCWSTR lpcwstrFileName, CFGFilterList& fl
 	fl.RemoveAll();
 
 	CString fn = CString(lpcwstrFileName).TrimLeft();
+	if (WebDav::HasWebDavScheme(fn)) {
+		fn = WebDav::NormalizeUrl(fn);
+	}
 	CString protocol = fn.Left(fn.Find(':')).MakeLower();
 	CString ext = GetFileExt(fn).MakeLower();
 
@@ -403,9 +407,13 @@ HRESULT CFGManager::EnumSourceFilters(LPCWSTR lpcwstrFileName, CFGFilterList& fl
 			}
 
 			// protocol
+			const bool bStaticMpeg = httpbuf.size()
+				&& (ext == L".ts" || ext == L".m2ts" || ext == L".mts"
+					|| ext == L".mpg" || ext == L".mpeg" || ext == L".vob" || ext == L".evo");
 			for (const auto& pFGF : m_source) {
 				if (Contains(pFGF->m_protocols, protocol)) {
-					fl.Insert(pFGF, 0, false, false);
+					const int group = (bStaticMpeg && pFGF->GetCLSID() == __uuidof(CUDPReader)) ? 4 : 0;
+					fl.Insert(pFGF, group, false, false);
 				}
 			}
 		} else {

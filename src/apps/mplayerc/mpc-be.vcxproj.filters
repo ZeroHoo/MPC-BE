@@ -264,6 +264,9 @@
     <ClCompile Include="PlaylistNameDlg.cpp">
       <Filter>Dialogs</Filter>
     </ClCompile>
+    <ClCompile Include="WebDavDlg.cpp">
+      <Filter>Dialogs</Filter>
+    </ClCompile>
     <ClCompile Include="PnSPresetsDlg.cpp">
       <Filter>Dialogs</Filter>
     </ClCompile>
@@ -795,6 +798,9 @@
       <Filter>WebServer</Filter>
     </ClInclude>
     <ClInclude Include="PlaylistNameDlg.h">
+      <Filter>Dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="WebDavDlg.h">
       <Filter>Dialogs</Filter>
     </ClInclude>
     <ClInclude Include="SettingsDefines.h">

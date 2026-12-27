@@ -131,6 +131,9 @@
     <ClCompile Include="ID3v2PictureType.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="WebDav.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="DSMPropertyBag.h">
@@ -281,6 +284,9 @@
       <Filter>pixconv</Filter>
     </ClInclude>
     <ClInclude Include="ID3v2PictureType.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="WebDav.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

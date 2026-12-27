@@ -92,6 +92,7 @@
     <ClCompile Include="UrlParser.cpp" />
     <ClCompile Include="Utils.cpp" />
     <ClCompile Include="VideoParser.cpp" />
+    <ClCompile Include="WebDav.cpp" />
     <ClCompile Include="WinAPIUtils.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -144,6 +145,7 @@
     <ClInclude Include="UrlParser.h" />
     <ClInclude Include="Utils.h" />
     <ClInclude Include="VideoParser.h" />
+    <ClInclude Include="WebDav.h" />
     <ClInclude Include="WinAPIUtils.h" />
   </ItemGroup>
   <ItemGroup>

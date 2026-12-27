@@ -27,6 +27,8 @@
 #include "DSUtil/Filehandle.h"
 #include "DSUtil/std_helper.h"
 #include "DSUtil/UrlParser.h"
+#include "DSUtil/WebDav.h"
+#include "WebDavDlg.h"
 #include "SaveTextFileDialog.h"
 #include "PlayerPlaylistBar.h"
 #include "FileDialogs.h"
@@ -47,6 +49,8 @@
 #define ID_PLSMENU_POSITION_RIGHT  2007
 #define ID_PLSMENU_POSITION_BOTTOM 2008
 #define ID_PLSMENU_POSITION_FLOAT  2009
+#define ID_PLSMENU_ADD_WEBDAV      2010
+#define ID_PLSMENU_EDIT_WEBDAV     2011
 
 static WCHAR LastChar(const CStringW& str)
 {
@@ -349,7 +353,46 @@ void CPlaylistItem::AutoLoadFiles()
 	}
 
 	auto& fpath = m_fi.GetPath();
-	if (fpath.Find(L"://") >= 0) { // skip URLs
+	if (fpath.Find(L"://") >= 0) { // skip non-WebDAV URLs
+		if (WebDav::IsKnownWebDavUrl(fpath)) {
+			CAppSettings& s = AfxGetAppSettings();
+			const CStringW normUrl = WebDav::NormalizeUrl(fpath);
+			const CStringW parentUrl = WebDav::GetParentUrl(normUrl);
+			const CStringW name = GetRemoveFileExt(WebDav::GetDisplayNameFromUrl(normUrl));
+			const CStringW ext = GetFileExt(normUrl).MakeLower();
+			std::vector<WebDav::ItemInfo> dirs, files;
+			if (!name.IsEmpty() && WebDav::ListDirectory(parentUrl, dirs, files, false)) {
+				CMediaFormats& mf = s.m_Formats;
+				for (const auto& item : files) {
+					const CStringW itemName = item.displayName;
+					if (itemName.GetLength() <= name.GetLength() + 1
+							|| _wcsnicmp(itemName, name, name.GetLength()) != 0
+							|| itemName[name.GetLength()] != L'.') {
+						continue;
+					}
+					const CStringW ext2 = GetFileExt(itemName).MakeLower();
+					if (ext.CompareNoCase(ext2) == 0) {
+						continue;
+					}
+					if (s.fAutoloadAudio && !mf.FindAudioExt(ext) && mf.FindAudioExt(ext2)) {
+						if (!FindFileInList(m_auds, item.hrefUrl)) {
+							m_auds.emplace_back(item.hrefUrl);
+						}
+					}
+					if (s.IsISRAutoLoadEnabled()) {
+						const CStringW extNoDot = ext2.Mid(1);
+						for (const auto subExt : Subtitle::s_SubFileExts) {
+							if (extNoDot == subExt) {
+								if (!FindFileInList(m_subs, item.hrefUrl)) {
+									m_subs.emplace_back(item.hrefUrl);
+								}
+								break;
+							}
+						}
+					}
+				}
+			}
+		}
 		return;
 	}
 
@@ -1396,11 +1439,37 @@ void CPlayerPlaylistBar::ParsePlayList(std::list<CString>& fns, CSubtitleItemLis
 			}
 		}
 
-		const CString fn = fns.front();
+		CString fn = fns.front();
+		if (WebDav::HasWebDavScheme(fn)) {
+			fn = WebDav::NormalizeUrl(fn);
+			fns.front() = fn;
+		}
 		Content::Online::Clear(fn);
 
 		std::list<CString> redir;
 		const CString ct = Content::GetType(fn, &redir);
+		if (ct == Content::kWebDavDirectoryType) {
+			std::vector<WebDav::ItemInfo> dirs, files;
+			if (WebDav::ListDirectory(fn, dirs, files, true)) {
+				CMediaFormats& mf = s.m_Formats;
+				std::vector<WebDav::ItemInfo> mediaFiles;
+				for (auto& item : files) {
+					const CString ext = GetFileExt(item.displayName).MakeLower();
+					auto mfc = mf.FindMediaByExt(ext);
+					if (ext == L".iso" || (mfc && mfc->GetFileType() != TPlaylist)) {
+						mediaFiles.push_back(std::move(item));
+					}
+				}
+				std::sort(mediaFiles.begin(), mediaFiles.end(), [](const WebDav::ItemInfo& a, const WebDav::ItemInfo& b) {
+					return StrCmpLogicalW(a.displayName, b.displayName) < 0;
+				});
+				for (const auto& item : mediaFiles) {
+					std::list<CString> single = { item.hrefUrl };
+					AddItem(single, nullptr);
+				}
+			}
+			return;
+		}
 		if (!redir.empty()) {
 			Content::Online::Disconnect(fn);
 			for (const auto& r : redir) {
@@ -1481,7 +1550,7 @@ bool CPlayerPlaylistBar::ParseMPCPlayList(const CString& fn)
 	CWebTextFile f(CP_UTF8, CP_ACP);
 	if (!f.Open(fn) || f.GetLength() > 10 * MEGABYTE || !f.ReadString(str) || str != L"MPCPLAYLIST") {
 		if (curTab.type == PL_EXPLORER) {
-			TParseFolder(L".\\");
+			TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
 		}
 		return false;
 	}
@@ -1580,23 +1649,23 @@ bool CPlayerPlaylistBar::ParseMPCPlayList(const CString& fn)
 		selected_idx = 0;
 
 		if (PlayList.IsEmpty()) {
-			TParseFolder(L".\\");
+			TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
 		}
 		else {
 			auto path = PlayList.GetHead().m_fi.GetPath();
 			if (LastChar(path) == L'<') {
 				path.TrimRight(L'<');
 				PlayList.RemoveAll();
-				if (::PathFileExistsW(path)) {
+				if (WebDav::IsHttpOrWebDavUrl(path) || ::PathFileExistsW(path)) {
 					TParseFolder(path);
 				}
 				else {
-					TParseFolder(L".\\");
+					TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
 				}
 			}
 			else {
 				PlayList.RemoveAll();
-				TParseFolder(L".\\");
+				TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
 			}
 		}
 
@@ -2769,7 +2838,7 @@ void CPlayerPlaylistBar::LoadPlaylist(const CString& filename)
 				}
 			}
 			else if (m_tabs[i].type == PL_EXPLORER) {
-				TParseFolder(L".\\");
+				TParseFolder(WebDav::GetTabRootOrDefault(m_tabs[i].mpcpl_fn));
 			}
 		}
 		m_nCurPlayListIndex = curpl;
@@ -3991,14 +4060,17 @@ void CPlayerPlaylistBar::OnContextMenu(CWnd* /*pWnd*/, CPoint p)
 				if (LastChar(path) == L'<') {
 					path.TrimRight(L'<');
 					curPlayList.RemoveAll();
-					if (::PathFileExistsW(path)) {
+					if (WebDav::IsHttpOrWebDavUrl(path)) {
+						WebDav::InvalidateDirCache(path);
+						TParseFolder(path);
+					} else if (::PathFileExistsW(path)) {
 						TParseFolder(path);
 					} else {
-						TParseFolder(L".\\");
+						TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
 					}
 				} else {
 					curPlayList.RemoveAll();
-					TParseFolder(L".\\");
+					TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
 				}
 
 				Refresh();
@@ -4342,9 +4414,13 @@ void CPlayerPlaylistBar::TOnMenu(bool bUnderCursor)
 	addPlaylistSubMenu.CreatePopupMenu();
 	addPlaylistSubMenu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_ADD_PLAYLIST, ResStr(IDS_PLAYLIST_ADD_PLAYLIST));
 	addPlaylistSubMenu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_ADD_EXPLORER, ResStr(IDS_PLAYLIST_ADD_EXPLORER));
+	addPlaylistSubMenu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_ADD_WEBDAV, L"WebDAV...");
 	menu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_POPUP | MF_ENABLED, (UINT_PTR)addPlaylistSubMenu.Detach(), ResStr(IDS_PLAYLIST_ADD_NEW));
 	menu.AppendMenuW(MF_BYPOSITION | MF_STRING | ((m_nCurPlayListIndex > 0) ? MF_ENABLED : (MF_DISABLED | MF_GRAYED))
 		, ID_PLSMENU_RENAME_PLAYLIST, ResStr(IDS_PLAYLIST_RENAME_CURRENT));
+	if (WebDav::IsWebDavTab(GetCurTab().mpcpl_fn)) {
+		menu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_EDIT_WEBDAV, L"WebDAV Settings...");
+	}
 	menu.AppendMenuW(MF_BYPOSITION | MF_STRING | ((m_nCurPlayListIndex > 0) ? MF_ENABLED : (MF_DISABLED | MF_GRAYED))
 		, ID_PLSMENU_DELETE_PLAYLIST, ResStr(IDS_PLAYLIST_DELETE_CURRENT));
 
@@ -4499,6 +4575,72 @@ void CPlayerPlaylistBar::TOnMenu(bool bUnderCursor)
 					bNewExplorer = true;
 				}
 				break;
+			case ID_PLSMENU_ADD_WEBDAV:
+				{
+					unsigned number = 1;
+					CString mpcpl_fn;
+					for (;;) {
+						mpcpl_fn.Format(L"WebDAV%u.mpcpl", number);
+						auto it = std::find_if(m_tabs.begin(), m_tabs.end(), [&mpcpl_fn](const tab_t& tab) {
+							return tab.type == PL_EXPLORER && tab.mpcpl_fn == mpcpl_fn;
+						});
+						if (it == m_tabs.end()) {
+							break;
+						}
+						number++;
+					}
+
+					WebDav::AccountConfig cfg;
+					cfg.id = WebDav::TabIdFromFilename(mpcpl_fn);
+					cfg.title = L"Alist";
+					cfg.rootUrl = L"http://192.168.1.1:5244";
+					if (!WebDavUi::ShowConfigDialog(this, cfg)) {
+						return;
+					}
+					WebDav::SaveTabAccount(cfg);
+
+					tab_t tab;
+					tab.type = PL_EXPLORER;
+					tab.name = cfg.title;
+					tab.mpcpl_fn = mpcpl_fn;
+					tab.id = GetNextId();
+					m_tabs.insert(m_tabs.begin() + m_nCurPlayListIndex + 1, tab);
+
+					CPlaylist* pl = DNew CPlaylist;
+					m_pls.insert(m_pls.begin() + m_nCurPlayListIndex + 1, pl);
+
+					SavePlaylist();
+					m_nCurPlayListIndex++;
+					SavePlaylist();
+
+					TSelectTab();
+					TEnsureVisible(m_nCurPlayListIndex);
+					TCalcLayout();
+					TParseFolder(cfg.rootUrl);
+
+					bNewExplorer = true;
+				}
+				break;
+			case ID_PLSMENU_EDIT_WEBDAV:
+				{
+					auto& curTab = GetCurTab();
+					WebDav::AccountConfig cfg;
+					if (!WebDav::LoadTabAccount(curTab.mpcpl_fn, cfg)) {
+						cfg.id = WebDav::TabIdFromFilename(curTab.mpcpl_fn);
+						cfg.title = curTab.name;
+						cfg.rootUrl = L"http://192.168.1.1:5244";
+					}
+					if (!WebDavUi::ShowConfigDialog(this, cfg)) {
+						return;
+					}
+					WebDav::SaveTabAccount(cfg);
+					curTab.name = cfg.title;
+					curPlayList.RemoveAll();
+					TParseFolder(cfg.rootUrl);
+					SavePlaylist();
+					TSaveSettings();
+				}
+				break;
 			case ID_PLSMENU_RENAME_PLAYLIST:
 				{
 					strDefName = GetCurTab().name;
@@ -4520,6 +4662,8 @@ void CPlayerPlaylistBar::TOnMenu(bool bUnderCursor)
 					if (Empty()) {
 						CloseMedia();
 					}
+
+					WebDav::DeleteTabAccount(GetCurTab().mpcpl_fn);
 
 					CString base;
 					if (AfxGetMyApp()->GetAppSavePath(base)) {
@@ -4665,6 +4809,62 @@ void CPlayerPlaylistBar::TParseFolder(const CString& path)
 	SHFILEINFOW shFileInfo = {};
 	UINT uFlags = SHGFI_ICON | SHGFI_SMALLICON;
 	UINT uFlagsLargeIcon = SHGFI_ICON | SHGFI_LARGEICON;
+
+	if (WebDav::IsHttpOrWebDavUrl(path)) {
+		const CStringW normPath = WebDav::TrimTrailingSlash(WebDav::NormalizeUrl(path));
+
+		CPlaylistItem pli;
+		pli.m_bDirectory = true;
+		pli.m_fi = normPath + L"<"; // Parent folder mark
+		curPlayList.AddTail(pli);
+
+		const CString folder(L"_folder_");
+		if (m_icons.find(folder) == m_icons.cend()) {
+			SHGetFileInfoW(folder, FILE_ATTRIBUTE_DIRECTORY, &shFileInfo, sizeof(SHFILEINFOW), uFlags | SHGFI_USEFILEATTRIBUTES);
+			m_icons.emplace(folder, shFileInfo.hIcon);
+
+			SHGetFileInfoW(folder, FILE_ATTRIBUTE_DIRECTORY, &shFileInfo, sizeof(SHFILEINFOW), uFlagsLargeIcon | SHGFI_USEFILEATTRIBUTES);
+			m_icons_large.emplace(folder, shFileInfo.hIcon);
+		}
+
+		auto& curTab = GetCurTab();
+		auto& directory = curTab.directory; directory.clear();
+		auto& files = curTab.files; files.clear();
+
+		std::vector<WebDav::ItemInfo> davDirs, davFiles;
+		if (WebDav::ListDirectory(normPath, davDirs, davFiles, false)) {
+			for (const auto& d : davDirs) {
+				file_data_t file_data = {};
+				file_data.name = d.hrefUrl;
+				file_data.time = d.modifiedTime;
+				file_data.time_created = d.modifiedTime;
+				directory.emplace_back(file_data);
+			}
+			for (const auto& f : davFiles) {
+				const CString ext = GetFileExt(f.displayName).MakeLower();
+				auto mfc = mf.FindMediaByExt(ext);
+				if (ext == L".iso" || (mfc && mfc->GetFileType() != TPlaylist)) {
+					file_data_t file_data = {};
+					file_data.name = f.hrefUrl;
+					file_data.time = f.modifiedTime;
+					file_data.time_created = f.modifiedTime;
+					file_data.size.QuadPart = f.size;
+					files.emplace_back(file_data);
+
+					if (!ext.IsEmpty() && m_icons.find(ext) == m_icons.cend()) {
+						SHGetFileInfoW(ext, FILE_ATTRIBUTE_NORMAL, &shFileInfo, sizeof(SHFILEINFOW), uFlags | SHGFI_USEFILEATTRIBUTES);
+						m_icons.emplace(ext, shFileInfo.hIcon);
+
+						SHGetFileInfoW(ext, FILE_ATTRIBUTE_NORMAL, &shFileInfo, sizeof(SHFILEINFOW), uFlagsLargeIcon | SHGFI_USEFILEATTRIBUTES);
+						m_icons_large.emplace(ext, shFileInfo.hIcon);
+					}
+				}
+			}
+		}
+
+		TFillPlaylist(true);
+		return;
+	}
 
 	if (path == L".\\") { // root
 		int nPos = 0;
@@ -5154,8 +5354,37 @@ bool CPlayerPlaylistBar::TNavigate()
 				CString path = pli.m_fi.GetPath();
 				if (!path.IsEmpty()) {
 					auto oldPath = path;
-
 					const auto type = TGetPathType(path);
+
+					if (WebDav::IsHttpOrWebDavUrl(path)) {
+						switch (type) {
+							case IT_PARENT:
+								path.TrimRight(L'<');
+								oldPath = path;
+								WebDav::NavigateParentUrl(GetCurTab().mpcpl_fn, path);
+								break;
+							case IT_FOLDER:
+								path.TrimRight(L'>');
+								break;
+							default:
+								return false;
+						}
+
+						curPlayList.RemoveAll();
+						m_list.DeleteAllItems();
+
+						TParseFolder(path);
+						Refresh();
+
+						if (type == IT_PARENT && oldPath.CompareNoCase(path) != 0) {
+							TSelectFolder(oldPath);
+						} else {
+							EnsureVisible(curPlayList.GetHeadPosition());
+						}
+
+						return true;
+					}
+
 					switch (type) {
 						case IT_DRIVE:
 							break;

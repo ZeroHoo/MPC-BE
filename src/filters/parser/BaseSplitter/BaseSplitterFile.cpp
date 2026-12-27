@@ -67,7 +67,9 @@ CBaseSplitterFile::CBaseSplitterFile(IAsyncReader* pAsyncReader, HRESULT& hr, in
 	m_len		= m_fmode == FM_STREAM ? available : total;
 	m_available	= available;
 
-	int cachelen = 64 * KILOBYTE; // TODO: specify when streaming
+	m_pSyncReader = m_pAsyncReader;
+
+	int cachelen = IsURL() ? (1 * MEGABYTE) : (64 * KILOBYTE);
 	if (!SetCacheSize(cachelen)) {
 		hr = E_OUTOFMEMORY;
 		return;
@@ -80,8 +82,6 @@ CBaseSplitterFile::CBaseSplitterFile(IAsyncReader* pAsyncReader, HRESULT& hr, in
 		m_ThreadLength = std::thread([this] { ThreadUpdateLength(); });
 		::SetThreadPriority(m_ThreadLength.native_handle(), THREAD_PRIORITY_LOWEST);
 	}
-
-	m_pSyncReader = m_pAsyncReader;
 
 	hr = S_OK;
 }

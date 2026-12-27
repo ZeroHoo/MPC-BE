@@ -20,6 +20,7 @@
 
 #include "stdafx.h"
 #include "HTTPAsync.h"
+#include "WebDav.h"
 #include "Log.h"
 #include "text.h"
 #include <ExtLib/zlib/zlib.h>
@@ -193,6 +194,7 @@ void CHTTPAsync::Close()
 	m_header.Empty();
 	m_contentType.Empty();
 	m_lenght = 0;
+	m_dwStatusCode = 0;
 
 	m_bRequestComplete = TRUE;
 }
@@ -200,12 +202,13 @@ void CHTTPAsync::Close()
 HRESULT CHTTPAsync::Connect(LPCWSTR lpszURL, DWORD dwTimeOut/* = INFINITE*/, LPCWSTR lpszCustomHeader/* = L""*/)
 {
 	m_url_redirect_str.Empty();
+	const CStringW normalizedInitialUrl = WebDav::NormalizeUrl(lpszURL);
 
 	for (;;) {
 		Close();
 		m_bClosing = false;
 
-		auto url = !m_url_redirect_str.IsEmpty() ? m_url_redirect_str.GetString() : lpszURL;
+		auto url = !m_url_redirect_str.IsEmpty() ? m_url_redirect_str.GetString() : normalizedInitialUrl.GetString();
 
 		CUrlParser urlParser;
 		if (!urlParser.Parse(url)) {
@@ -320,6 +323,11 @@ HRESULT CHTTPAsync::Connect(LPCWSTR lpszURL, DWORD dwTimeOut/* = INFINITE*/, LPC
 
 HRESULT CHTTPAsync::SendRequest(LPCWSTR lpszCustomHeader/* = L""*/, DWORD dwTimeOut/* = INFINITE*/, bool bNoAutoRedirect/* = false*/)
 {
+	return SendRequestInternal(L"GET", lpszCustomHeader, nullptr, 0, dwTimeOut, bNoAutoRedirect, false);
+}
+
+HRESULT CHTTPAsync::SendRequestInternal(LPCWSTR lpszVerb, LPCWSTR lpszCustomHeader, LPVOID lpOptional, DWORD dwOptionalLen, DWORD dwTimeOut, bool bNoAutoRedirect, bool bAllowMultiStatus)
+{
 	CheckPointer(m_hConnect, E_FAIL);
 
 	std::unique_lock<std::mutex> lock(m_mutexRequest);
@@ -328,6 +336,8 @@ HRESULT CHTTPAsync::SendRequest(LPCWSTR lpszCustomHeader/* = L""*/, DWORD dwTime
 		DLog(L"CHTTPAsync::SendRequest() : previous request has not completed, exit");
 		return S_FALSE;
 	}
+
+	int authRetryCount = 0;
 
 	for (;;) {
 		ResetEvent(m_hRequestOpenedEvent);
@@ -346,7 +356,7 @@ HRESULT CHTTPAsync::SendRequest(LPCWSTR lpszCustomHeader/* = L""*/, DWORD dwTime
 		}
 
 		m_hRequest = HttpOpenRequestW(m_hConnect,
-									  L"GET",
+									  lpszVerb ? lpszVerb : L"GET",
 									  m_path,
 									  nullptr,
 									  nullptr,
@@ -367,14 +377,22 @@ HRESULT CHTTPAsync::SendRequest(LPCWSTR lpszCustomHeader/* = L""*/, DWORD dwTime
 
 		bool bNewRequestPath = false;
 
-		CStringW lpszHeaders = L"Accept: */*\r\n";
-		lpszHeaders += lpszCustomHeader;
+		CStringW baseHeaders = L"Accept: */*\r\n";
+		baseHeaders += lpszCustomHeader;
 		for (;;) {
+			CStringW lpszHeaders = baseHeaders;
+			if (lpszHeaders.Find(L"Authorization:") < 0) {
+				const CStringW authHdr = WebDav::GetBasicAuthHeader(m_host, m_nPort);
+				if (!authHdr.IsEmpty()) {
+					lpszHeaders += authHdr;
+				}
+			}
+
 			if (!HttpSendRequestW(m_hRequest,
 								  lpszHeaders,
 								  lpszHeaders.GetLength(),
-								  nullptr,
-								  0)) {
+								  lpOptional,
+								  dwOptionalLen)) {
 				CheckLastError(L"HttpSendRequestW()", E_FAIL);
 
 				if (WaitForSingleObject(m_hRequestCompleteEvent, dwTimeOut) == WAIT_TIMEOUT) {
@@ -385,7 +403,20 @@ HRESULT CHTTPAsync::SendRequest(LPCWSTR lpszCustomHeader/* = L""*/, DWORD dwTime
 			}
 
 			const DWORD dwStatusCode = QueryInfoDword(HTTP_QUERY_STATUS_CODE);
+			m_dwStatusCode = dwStatusCode;
 			if (dwStatusCode == HTTP_STATUS_PROXY_AUTH_REQ || dwStatusCode == HTTP_STATUS_DENIED) {
+				if (dwStatusCode == HTTP_STATUS_DENIED && authRetryCount < 2) {
+					const auto authRes = WebDav::HandleUnauthorized(m_url_str, m_host, m_nPort, m_nScheme == INTERNET_SCHEME_HTTPS);
+					if (authRes == WebDav::AuthPromptResult::Retry) {
+						++authRetryCount;
+						bNewRequestPath = true; // recreate request handle so old Authorization header is not kept
+						break;
+					}
+					if (authRes == WebDav::AuthPromptResult::Cancel) {
+						return E_FAIL;
+					}
+				}
+
 				dwFlags = FLAGS_ERROR_UI_FILTER_FOR_ERRORS | FLAGS_ERROR_UI_FLAGS_CHANGE_OPTIONS | FLAGS_ERROR_UI_FLAGS_GENERATE_DATA;
 				const DWORD ret = InternetErrorDlg(GetDesktopWindow(),
 												   m_hRequest,
@@ -397,7 +428,8 @@ HRESULT CHTTPAsync::SendRequest(LPCWSTR lpszCustomHeader/* = L""*/, DWORD dwTime
 				}
 
 				return E_FAIL;
-			} else if (dwStatusCode != HTTP_STATUS_OK && dwStatusCode != HTTP_STATUS_PARTIAL_CONTENT) {
+			} else if (dwStatusCode != HTTP_STATUS_OK && dwStatusCode != HTTP_STATUS_PARTIAL_CONTENT
+					&& !(bAllowMultiStatus && (dwStatusCode == 207 || dwStatusCode == HTTP_STATUS_NO_CONTENT))) {
 				if (dwStatusCode == HTTP_STATUS_MOVED
 						|| dwStatusCode == HTTP_STATUS_REDIRECT
 						|| dwStatusCode == HTTP_STATUS_REDIRECT_METHOD
@@ -408,7 +440,12 @@ HRESULT CHTTPAsync::SendRequest(LPCWSTR lpszCustomHeader/* = L""*/, DWORD dwTime
 						CUrlParser urlParser(m_url_redirect_str.GetString());
 						if (!urlParser.IsValid()) {
 							m_path = m_url_redirect_str;
-							m_url_redirect_str = CUrlParser::CombineUrl(m_schemeName + L"://" + m_host, m_url_redirect_str);
+							CStringW origin = m_schemeName + L"://" + m_host;
+							if ((m_nScheme == INTERNET_SCHEME_HTTP && m_nPort != 80)
+									|| (m_nScheme == INTERNET_SCHEME_HTTPS && m_nPort != 443)) {
+								origin.AppendFormat(L":%u", static_cast<unsigned>(m_nPort));
+							}
+							m_url_redirect_str = CUrlParser::CombineUrl(origin, m_url_redirect_str);
 
 							bNewRequestPath = true;
 							break;
@@ -431,6 +468,100 @@ HRESULT CHTTPAsync::SendRequest(LPCWSTR lpszCustomHeader/* = L""*/, DWORD dwTime
 		break;
 	}
 
+	return S_OK;
+}
+
+HRESULT CHTTPAsync::RequestEx(LPCWSTR lpszURL, LPCWSTR lpszVerb, LPCWSTR lpszCustomHeader, const void* pBody, DWORD dwBodyLen, std::vector<BYTE>& outResponse, DWORD dwTimeOut/* = INFINITE*/)
+{
+	outResponse.clear();
+	m_url_redirect_str.Empty();
+	const CStringW normalizedInitialUrl = WebDav::NormalizeUrl(lpszURL);
+
+	HRESULT hrFinal = E_FAIL;
+	for (int redirectCount = 0; redirectCount < 8; ++redirectCount) {
+		Close();
+		m_bClosing = false;
+
+		auto url = !m_url_redirect_str.IsEmpty() ? m_url_redirect_str.GetString() : normalizedInitialUrl.GetString();
+
+		CUrlParser urlParser;
+		if (!urlParser.Parse(url)) {
+			return E_INVALIDARG;
+		}
+		if (urlParser.GetScheme() != INTERNET_SCHEME_HTTP && urlParser.GetScheme() != INTERNET_SCHEME_HTTPS) {
+			return E_FAIL;
+		}
+
+		m_url_str = url;
+		m_host = urlParser.GetHostName();
+		m_path = CStringW(urlParser.GetUrlPath()) + CStringW(urlParser.GetExtraInfo());
+		m_nPort = urlParser.GetPortNumber();
+		m_nScheme = urlParser.GetScheme();
+		m_schemeName = urlParser.GetSchemeName();
+
+		m_hInstance = InternetOpenW(http::userAgent.GetString(),
+									INTERNET_OPEN_TYPE_PRECONFIG,
+									nullptr,
+									nullptr,
+									INTERNET_FLAG_ASYNC);
+		CheckPointer(m_hInstance, E_FAIL);
+
+		if (InternetSetStatusCallbackW(m_hInstance, (INTERNET_STATUS_CALLBACK)&Callback) == INTERNET_INVALID_STATUS_CALLBACK) {
+			return E_FAIL;
+		}
+
+		m_context = Context::CONTEXT_CONNECT;
+		m_hConnect = InternetConnectW(m_hInstance,
+									  m_host,
+									  m_nPort,
+									  urlParser.GetUserName(),
+									  urlParser.GetPassword(),
+									  INTERNET_SERVICE_HTTP,
+									  INTERNET_FLAG_KEEP_CONNECTION | INTERNET_FLAG_NO_CACHE_WRITE,
+									  (DWORD_PTR)this);
+		if (m_hConnect == nullptr) {
+			CheckLastError(L"InternetConnectW()", E_FAIL);
+			if (WaitForSingleObject(m_hConnectedEvent, dwTimeOut) == WAIT_TIMEOUT) {
+				return E_FAIL;
+			}
+		}
+		CheckPointer(m_hConnect, E_FAIL);
+
+		const HRESULT hr = SendRequestInternal(lpszVerb, lpszCustomHeader, const_cast<void*>(pBody), dwBodyLen, dwTimeOut, true, true);
+		if (hr == E_CHANGED_STATE && !m_url_redirect_str.IsEmpty()) {
+			continue;
+		}
+		if (hr != S_OK) {
+			return hr;
+		}
+
+		hrFinal = S_OK;
+		break;
+	}
+
+	if (hrFinal != S_OK) {
+		Close();
+		return E_FAIL;
+	}
+
+	std::vector<BYTE> chunk(32 * KILOBYTE);
+	for (;;) {
+		DWORD read = 0;
+		const HRESULT hr = ReadInternal(chunk.data(), static_cast<DWORD>(chunk.size()), read, dwTimeOut);
+		if (FAILED(hr)) {
+			break;
+		}
+		if (read) {
+			outResponse.insert(outResponse.end(), chunk.begin(), chunk.begin() + read);
+		}
+		if (hr == S_FALSE || read == 0) {
+			break;
+		}
+	}
+
+	const DWORD savedStatus = m_dwStatusCode;
+	Close();
+	m_dwStatusCode = savedStatus;
 	return S_OK;
 }
 
@@ -640,6 +771,11 @@ const bool CHTTPAsync::IsCompressed() const
 UINT64 CHTTPAsync::GetLenght() const
 {
 	return m_lenght;
+}
+
+DWORD CHTTPAsync::GetStatusCode() const
+{
+	return m_dwStatusCode;
 }
 
 const CStringW& CHTTPAsync::GetRedirectURL() const

@@ -23,6 +23,7 @@
 #include "DSUtil/FileHandle.h"
 #include "DSUtil/HTTPAsync.h"
 #include "DSUtil/UrlParser.h"
+#include "DSUtil/WebDav.h"
 
 static const CString ConvertToUTF16(const BYTE* pData, size_t size)
 {
@@ -373,6 +374,9 @@ namespace Content {
 
 		CString realPath(fn);
 		CorrectAceStream(realPath);
+		if (WebDav::HasWebDavScheme(realPath)) {
+			realPath = WebDav::NormalizeUrl(realPath);
+		}
 
 		if (::PathIsURLW(realPath) && urlParser.Parse(realPath)) {
 			auto schemeName = urlParser.GetSchemeName();
@@ -382,6 +386,10 @@ namespace Content {
 
 			if (_wcsicmp(schemeName, L"mms") == 0) {
 				return kASXPlaylistType;
+			}
+
+			if (WebDav::IsDirectoryUrl(realPath)) {
+				return kWebDavDirectoryType;
 			}
 
 			if (Connect(fn)) {
@@ -441,6 +449,13 @@ namespace Content {
 		{
 			CString realPath(fn);
 			CorrectAceStream(realPath);
+			if (WebDav::HasWebDavScheme(realPath)) {
+				realPath = WebDav::NormalizeUrl(realPath);
+			}
+
+			if (WebDav::IsDirectoryUrl(realPath)) {
+				return true;
+			}
 
 			CUrlParser urlParser;
 			if (::PathIsURLW(realPath)

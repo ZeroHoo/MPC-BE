@@ -66,6 +66,7 @@ protected:
 	CStringA m_contentType;
 	CStringA m_contentEncoding;
 	UINT64 m_lenght = 0;
+	DWORD m_dwStatusCode = 0;
 
 	bool m_bClosing = true;
 
@@ -96,6 +97,7 @@ protected:
 	HRESULT RangeInternal(UINT64 start, UINT64 end);
 
 	HRESULT ReadInternal(PBYTE pBuffer, DWORD dwSizeToRead, DWORD& dwSizeRead, DWORD dwTimeOut);
+	HRESULT SendRequestInternal(LPCWSTR lpszVerb, LPCWSTR lpszCustomHeader, LPVOID lpOptional, DWORD dwOptionalLen, DWORD dwTimeOut, bool bNoAutoRedirect, bool bAllowMultiStatus);
 
 public:
 	CHTTPAsync();
@@ -105,6 +107,7 @@ public:
 
 	HRESULT Connect(LPCWSTR lpszURL, DWORD dwTimeOut = INFINITE, LPCWSTR lpszCustomHeader = L"");
 	HRESULT SendRequest(LPCWSTR lpszCustomHeader = L"", DWORD dwTimeOut = INFINITE, bool bNoAutoRedirect = false);
+	HRESULT RequestEx(LPCWSTR lpszURL, LPCWSTR lpszVerb, LPCWSTR lpszCustomHeader, const void* pBody, DWORD dwBodyLen, std::vector<BYTE>& outResponse, DWORD dwTimeOut = INFINITE);
 	HRESULT Read(PBYTE pBuffer, DWORD dwSizeToRead, DWORD& dwSizeRead, DWORD dwTimeOut = INFINITE);
 
 	HRESULT Seek(UINT64 position);
@@ -123,6 +126,7 @@ public:
 	bool GetUncompressed(std::vector<BYTE>& buffer);
 
 	UINT64 GetLenght() const;
+	DWORD GetStatusCode() const;
 
 	const CStringW& GetRedirectURL() const;
 };

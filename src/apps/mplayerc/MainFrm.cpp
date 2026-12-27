@@ -31,7 +31,9 @@
 #include "DSUtil/DXVAState.h"
 #include "DSUtil/std_helper.h"
 #include "DSUtil/UrlParser.h"
+#include "DSUtil/WebDav.h"
 #include "DSUtil/NullRenderers.h"
+#include "WebDavDlg.h"
 #include "OpenDlg.h"
 #include "SaveTaskDlg.h"
 #include "GoToDlg.h"
@@ -697,6 +699,8 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	CMenuEx::SetMain(this);
 	CMenuEx::EnableHook(s.bUseDarkTheme && s.bDarkMenu);
 	CMenuEx::ScaleFont();
+
+	WebDav::SetAuthPromptCallback(&WebDavUi::AuthPromptCallback);
 
 	if (s.bUseDarkTheme && s.bDarkMenu) {
 		SetColorMenu();
@@ -14353,7 +14357,8 @@ CStringW CMainFrame::CheckOpenYtDlp(OpenFileData& ofd)
 		}
 	}
 
-	if (s.bYdlEnable && youtubeUrl.IsEmpty() && ofd.auds.empty() && ::PathIsURLW(ofd.fi)) {
+	if (s.bYdlEnable && youtubeUrl.IsEmpty() && ofd.auds.empty() && ::PathIsURLW(ofd.fi)
+			&& !WebDav::IsKnownWebDavUrl(ofd.fi.GetPath())) {
 		auto url = ofd.fi.GetPath();
 		const auto ext = GetFileExt(url).MakeLower();
 
@@ -14450,7 +14455,9 @@ bool CMainFrame::OpenMediaPrivate(std::unique_ptr<OpenMediaData>& pOMD)
 
 	if (pFileData) {
 		auto& path = pFileData->fi.GetPath();
-		if (::PathIsURLW(path)) {
+		if (WebDav::HasWebDavScheme(path)) {
+			pFileData->fi = WebDav::NormalizeUrl(path);
+		} else if (::PathIsURLW(path)) {
 			if (path.Find(L"://") <= 0) {
 				pFileData->fi = L"http://" + path;
 			}
@@ -14751,6 +14758,7 @@ void CMainFrame::CloseMediaPrivate()
 
 	http::userAgent = s.strUserAgent;
 	Content::Online::Clear();
+	WebDav::CleanupTempFiles();
 
 	if (m_pMC) {
 		if (GetPlaybackMode() == PM_FILE && m_clsidCAP == CLSID_EVRAllocatorPresenter) {
@@ -16565,15 +16573,29 @@ bool CMainFrame::LoadSubtitle(const CExtraFileItem& subItem, ISubStream **actual
 		}
 
 		if (!pSubStream && ext == L".sup") {
+			CString subPath = fname;
+			if (::PathIsURLW(subPath)) {
+				CStringW tmpSub;
+				if (WebDav::DownloadToTempFile(subPath, ext, tmpSub)) {
+					subPath = tmpSub;
+				}
+			}
 			std::unique_ptr<CRenderedHdmvSubtitle> pRHS(DNew CRenderedHdmvSubtitle(&m_csSubLock));
-			if (pRHS->Open(fname, subItem.GetTitle(), videoName)) {
+			if (pRHS->Open(subPath, subItem.GetTitle(), videoName)) {
 				pSubStream = pRHS.release();
 			}
 		}
 
 		if (!pSubStream && ext == L".idx") {
+			CString subPath = fname;
+			if (::PathIsURLW(subPath)) {
+				CStringW tmpSub;
+				if (WebDav::DownloadToTempFile(subPath, ext, tmpSub)) {
+					subPath = tmpSub;
+				}
+			}
 			std::unique_ptr<CVobSubFile> pVSF(DNew CVobSubFile(&m_csSubLock));
-			if (pVSF->Open(fname) && pVSF->GetStreamCount() > 0) {
+			if (pVSF->Open(subPath) && pVSF->GetStreamCount() > 0) {
 				pSubStream = pVSF.release();
 			}
 		}
