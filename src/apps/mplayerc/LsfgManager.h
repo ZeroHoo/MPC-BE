@@ -61,6 +61,7 @@ namespace Lsfg {
 	CStringW GetDllPath();
 	bool IsEnabled();
 	bool IsLiveActive();
+	bool HasKnownSourceFps();
 
 	// Returns e.g. L"LSFG4 60fps" or L"LSFG4 x2 | Anime4K" (empty when disabled)
 	CStringW GetActiveBadgeText();
@@ -81,5 +82,5 @@ namespace Lsfg {
 
 	// Playback / window lifecycle synchronization
 	void SuspendTemporary();
-	void SyncPlaybackState(HWND hMainWnd, HWND hVideoViewWnd, const RECT* pVideoScreenRect, bool bPlayingVideo, bool bFullScreen, bool bForceRestart = false);
+	void SyncPlaybackState(HWND hMainWnd, HWND hVideoViewWnd, const RECT* pVideoScreenRect, bool bPlayingVideo, bool bFullScreen, double sourceFps = 0.0, bool bForceRestart = false);
 }

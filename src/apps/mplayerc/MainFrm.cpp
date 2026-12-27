@@ -2666,6 +2666,10 @@ void CMainFrame::OnTimer(UINT_PTR nIDEvent)
 			break;
 		case TIMER_STREAMPOSPOLLER2:
 			if (m_eMediaLoadState == MLS_LOADED) {
+				if (Lsfg::IsEnabled() && !m_bAudioOnly && !Lsfg::HasKnownSourceFps() && GetMediaState() == State_Running) {
+					SyncLsfgState(false);
+					UpdatePlayerStatus();
+				}
 				auto& s = AfxGetAppSettings();
 				if (s.nCS < CS_STATUSBAR) {
 					s.bStatusBarIsVisible = false;
@@ -3842,6 +3846,9 @@ bool CMainFrame::CancelLeftLongPressSpeed(bool bRestoreRate)
 			CString strODSMessage;
 			strODSMessage.Format(ResStr(IDS_OSD_SPEED), Rate2String(m_PlaybackRate));
 			m_OSD.DisplayMessage(OSD_TOPRIGHT, strODSMessage);
+			if (Lsfg::IsEnabled()) {
+				SyncLsfgState(true);
+			}
 		}
 	}
 
@@ -8894,6 +8901,9 @@ void CMainFrame::SetPlayingRate(double rate)
 		CString strODSMessage;
 		strODSMessage.Format(ResStr(IDS_OSD_SPEED), Rate2String(m_PlaybackRate));
 		m_OSD.DisplayMessage(OSD_TOPRIGHT, strODSMessage);
+		if (Lsfg::IsEnabled()) {
+			SyncLsfgState(true);
+		}
 	}
 }
 
@@ -8938,6 +8948,9 @@ void CMainFrame::OnPlayChangeRate(UINT nID)
 		CString strODSMessage;
 		strODSMessage.Format(ResStr(IDS_OSD_SPEED), Rate2String(m_PlaybackRate));
 		m_OSD.DisplayMessage(OSD_TOPRIGHT, strODSMessage);
+		if (Lsfg::IsEnabled()) {
+			SyncLsfgState(true);
+		}
 	}
 }
 
@@ -8988,6 +9001,9 @@ void CMainFrame::OnPlayResetRate()
 			CString strODSMessage;
 			strODSMessage.Format(ResStr(IDS_OSD_SPEED), Rate2String(m_PlaybackRate));
 			m_OSD.DisplayMessage(OSD_TOPRIGHT, strODSMessage);
+			if (Lsfg::IsEnabled()) {
+				SyncLsfgState(true);
+			}
 		}
 	}
 }
@@ -9126,7 +9142,33 @@ void CMainFrame::SyncLsfgState(bool bDelayed, bool bForceRestart)
 		pVidScreen = &rcVidScreen;
 	}
 	const bool bPlayingVideo = (m_eMediaLoadState == MLS_LOADED && !m_bAudioOnly && !IsD3DFullScreenMode() && GetMediaState() == State_Running);
-	Lsfg::SyncPlaybackState(m_hWnd, m_wndView.GetSafeHwnd(), pVidScreen, bPlayingVideo, m_bFullScreen, bForceRestart);
+	double dSourceFps = 0.0;
+	if (bPlayingVideo) {
+		if (m_dMediaInfoFPS > 0.9) {
+			dSourceFps = m_dMediaInfoFPS;
+		} else {
+			const REFTIME atpf = GetAvgTimePerFrame(TRUE);
+			if (atpf > 0.0001) {
+				dSourceFps = 1.0 / atpf;
+				if (dSourceFps < 35.0) {
+					if (m_clsidCAP == CLSID_MPCVRAllocatorPresenter) {
+						if (CComQIPtr<IExFilterConfig> pIExFilterConfig = m_pCAP.p) {
+							bool bDoubleRate = false;
+							if (S_OK == pIExFilterConfig->Flt_GetBool("doubleRate", &bDoubleRate) && bDoubleRate) {
+								dSourceFps *= 2.0;
+							}
+						}
+					} else if (g_nFrameType == PICT_BOTTOM_FIELD || g_nFrameType == PICT_TOP_FIELD) {
+						dSourceFps *= 2.0;
+					}
+				}
+			}
+		}
+		if (dSourceFps > 0.0 && m_PlaybackRate > 0.0) {
+			dSourceFps *= m_PlaybackRate;
+		}
+	}
+	Lsfg::SyncPlaybackState(m_hWnd, m_wndView.GetSafeHwnd(), pVidScreen, bPlayingVideo, m_bFullScreen, dSourceFps, bForceRestart);
 }
 
 void CMainFrame::OnLsfgCommand(UINT nID)

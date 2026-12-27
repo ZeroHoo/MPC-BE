@@ -112,12 +112,14 @@ namespace {
 		int cropRight = 0;
 		int cropBottom = 0;
 		bool bFullScreen = false;
+		int effectiveFgType = 0;
 		HMONITOR hMon = nullptr;
 		bool operator==(const ActiveGeometry& o) const {
 			return hWnd == o.hWnd
 				&& cropLeft == o.cropLeft && cropTop == o.cropTop
 				&& cropRight == o.cropRight && cropBottom == o.cropBottom
-				&& bFullScreen == o.bFullScreen && hMon == o.hMon;
+				&& bFullScreen == o.bFullScreen && effectiveFgType == o.effectiveFgType
+				&& hMon == o.hMon;
 		}
 	};
 
@@ -141,6 +143,9 @@ namespace {
 	std::atomic<int> g_liveStatus{ 0 }; // 0=Disabled, 1=TempDisabled, 2=Enabled, 3=Countdown
 	std::atomic<int> g_lastError{ 0 };
 	std::atomic<bool> g_modalSuspended{ false };
+	double g_lastSourceFps = 0.0;
+	std::atomic<bool> g_hasSourceFps{ false };
+	std::atomic<bool> g_fgBypassedByFps{ false };
 
 #ifdef _WIN64
 	void __stdcall OnLsStatusCallback(
@@ -279,6 +284,29 @@ namespace {
 #endif
 	}
 
+	float GetMonitorRefreshRateLocked(HWND hMainWnd)
+	{
+		if (::IsWindow(hMainWnd)) {
+			HMONITOR hMon = ::MonitorFromWindow(hMainWnd, MONITOR_DEFAULTTONEAREST);
+			MONITORINFOEXW mi = { sizeof(mi) };
+			if (hMon && ::GetMonitorInfoW(hMon, &mi)) {
+				DEVMODEW dm = { sizeof(dm) };
+				if (::EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) {
+					if (dm.dmDisplayFrequency >= 10 && dm.dmDisplayFrequency <= 1000) {
+						return static_cast<float>(dm.dmDisplayFrequency);
+					}
+				}
+			}
+		}
+		if (g_dll.initialized && g_dll.pfnGetRefreshRate) {
+			const float hz = g_dll.pfnGetRefreshRate();
+			if (hz >= 10.0f && hz <= 1000.0f) {
+				return hz;
+			}
+		}
+		return 60.0f;
+	}
+
 	void ApplySettingsToDllLocked(const ActiveGeometry& geom)
 	{
 		if (!g_dll.initialized || !g_dll.pfnApplySettings) {
@@ -300,16 +328,9 @@ namespace {
 			scalingSubtype = std::clamp(g_cfg.anime4kSize, 0, 4);
 		}
 
-		float targetFps = static_cast<float>(g_cfg.fgTargetPreset);
-		if (g_cfg.fgTargetPreset <= 0) {
-			targetFps = 60.0f;
-			if (g_dll.pfnGetRefreshRate) {
-				const float hz = g_dll.pfnGetRefreshRate();
-				if (hz >= 10.0f && hz <= 1000.0f) {
-					targetFps = hz;
-				}
-			}
-		}
+		float targetFps = (g_cfg.fgTargetPreset > 0)
+			? static_cast<float>(g_cfg.fgTargetPreset)
+			: GetMonitorRefreshRateLocked(geom.hWnd);
 		targetFps = std::clamp(targetFps, 10.0f, 1000.0f);
 		const float mult = static_cast<float>(std::clamp(g_cfg.fgMultiplier, 1, 20));
 		const int flow = std::clamp(g_cfg.fgFlowScale, 25, 100);
@@ -329,7 +350,7 @@ namespace {
 			false, // resizeBeforeScale
 			sharpness,
 			false, // VRS
-			g_cfg.fgType,
+			geom.effectiveFgType,
 			g_cfg.fgPerformance ? 1 : 0,
 			g_cfg.fgMode,
 			mult,
@@ -820,9 +841,24 @@ namespace Lsfg {
 		return st == 2 || st == 3;
 	}
 
+	bool HasKnownSourceFps()
+	{
+		return g_hasSourceFps.load();
+	}
+
 	CStringW GetActiveBadgeText()
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
+		if (!g_cfg.bEnabled) {
+			return {};
+		}
+		if (g_fgBypassedByFps.load()) {
+			if (g_cfg.srType == 0) {
+				const CStringW badge = FormatBadgeLocked(false);
+				return badge.IsEmpty() ? CStringW() : (badge + L" \u5DF2\u8FBE\u6807");
+			}
+			return GetSrName(g_cfg.srType) + L" (\u8865\u5E27\u5DF2\u8FBE\u6807)";
+		}
 		const CStringW badge = FormatBadgeLocked(false);
 		if (badge.IsEmpty()) {
 			return {};
@@ -846,12 +882,24 @@ namespace Lsfg {
 			return L"Lossless Scaling: \u5DF2\u5173\u95ED";
 		}
 
+		LPCWSTR stateLabel = L"\u5F85\u547D";
+		if (IsLiveActive()) {
+			stateLabel = g_fgBypassedByFps.load()
+				? L"\u4EC5\u8D85\u5206-\u8865\u5E27\u5DF2\u8FBE\u6807"
+				: L"\u8FD0\u884C\u4E2D";
+		} else if (g_fgBypassedByFps.load()) {
+			stateLabel = L"\u5DF2\u8FBE\u6807\u514D\u8865\u5E27";
+		}
+
 		CStringW text;
 		text.Format(L"Lossless Scaling (%s): %s | \u8D85\u5206: %s | \u5149\u6D41 %d%%",
-			IsLiveActive() ? L"\u8FD0\u884C\u4E2D" : L"\u5F85\u547D",
+			stateLabel,
 			g_cfg.fgType == 0 ? L"\u8865\u5E27\u5173" : FormatBadgeLocked(true).GetString(),
 			GetSrName(g_cfg.srType).GetString(),
 			g_cfg.fgFlowScale);
+		if (g_lastSourceFps > 0.1) {
+			text.AppendFormat(L" | \u6E90 %.2ffps", g_lastSourceFps);
+		}
 		return text;
 	}
 
@@ -1088,16 +1136,41 @@ namespace Lsfg {
 	void SuspendTemporary()
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
+		g_lastSourceFps = 0.0;
+		g_hasSourceFps.store(false);
+		g_fgBypassedByFps.store(false);
 		DeactivateLocked();
 	}
 
-	void SyncPlaybackState(HWND hMainWnd, HWND hVideoViewWnd, const RECT* pVideoScreenRect, bool bPlayingVideo, bool bFullScreen, bool bForceRestart)
+	void SyncPlaybackState(HWND hMainWnd, HWND hVideoViewWnd, const RECT* pVideoScreenRect, bool bPlayingVideo, bool bFullScreen, double sourceFps, bool bForceRestart)
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
 
+		if (!bPlayingVideo || !g_cfg.bEnabled) {
+			g_lastSourceFps = 0.0;
+			g_hasSourceFps.store(false);
+			g_fgBypassedByFps.store(false);
+		} else {
+			g_lastSourceFps = (sourceFps > 0.1) ? sourceFps : 0.0;
+			g_hasSourceFps.store(g_lastSourceFps > 0.1);
+		}
+
+		bool bFgBypassed = false;
+		if (g_cfg.bEnabled && bPlayingVideo && g_cfg.fgType != 0 && g_cfg.fgMode == 1 && g_lastSourceFps > 0.1) {
+			const float targetFps = (g_cfg.fgTargetPreset > 0)
+				? static_cast<float>(g_cfg.fgTargetPreset)
+				: GetMonitorRefreshRateLocked(hMainWnd);
+			if (g_lastSourceFps >= static_cast<double>(targetFps) * 0.96) {
+				bFgBypassed = true;
+			}
+		}
+		g_fgBypassedByFps.store(bFgBypassed);
+
+		const int effectiveFgType = bFgBypassed ? 0 : g_cfg.fgType;
+
 		const bool bWantActive =
 			g_cfg.bEnabled
-			&& (g_cfg.fgType != 0 || g_cfg.srType != 0)
+			&& (effectiveFgType != 0 || g_cfg.srType != 0)
 			&& (!g_cfg.bFullscreenOnly || bFullScreen)
 			&& bPlayingVideo
 			&& !g_modalSuspended.load()
@@ -1122,6 +1195,7 @@ namespace Lsfg {
 		ActiveGeometry geom;
 		geom.hWnd = hMainWnd;
 		geom.bFullScreen = bFullScreen;
+		geom.effectiveFgType = effectiveFgType;
 		geom.hMon = ::MonitorFromWindow(hMainWnd, MONITOR_DEFAULTTONEAREST);
 
 		if (bFullScreen) {
