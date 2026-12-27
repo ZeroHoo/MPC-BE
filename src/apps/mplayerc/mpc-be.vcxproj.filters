@@ -267,6 +267,9 @@
     <ClCompile Include="WebDavDlg.cpp">
       <Filter>Dialogs</Filter>
     </ClCompile>
+    <ClCompile Include="LsfgManager.cpp">
+      <Filter>Dialogs</Filter>
+    </ClCompile>
     <ClCompile Include="PnSPresetsDlg.cpp">
       <Filter>Dialogs</Filter>
     </ClCompile>
@@ -801,6 +804,9 @@
       <Filter>Dialogs</Filter>
     </ClInclude>
     <ClInclude Include="WebDavDlg.h">
+      <Filter>Dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="LsfgManager.h">
       <Filter>Dialogs</Filter>
     </ClInclude>
     <ClInclude Include="SettingsDefines.h">

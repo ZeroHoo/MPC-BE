@@ -34,6 +34,7 @@
 #include "DSUtil/WebDav.h"
 #include "DSUtil/NullRenderers.h"
 #include "WebDavDlg.h"
+#include "LsfgManager.h"
 #include "OpenDlg.h"
 #include "SaveTaskDlg.h"
 #include "GoToDlg.h"
@@ -408,6 +409,8 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND_RANGE(ID_FILTERS_SUBITEM_START, ID_FILTERS_SUBITEM_END, OnPlayFilters)
 	ON_UPDATE_COMMAND_UI_RANGE(ID_FILTERS_SUBITEM_START, ID_FILTERS_SUBITEM_END, OnUpdatePlayFilters)
 	ON_COMMAND(ID_SHADERS_SELECT, OnSelectShaders)
+	ON_COMMAND_RANGE(Lsfg::ID_LSFG_CMD_FIRST, Lsfg::ID_LSFG_CMD_LAST, OnLsfgCommand)
+	ON_UPDATE_COMMAND_UI_RANGE(Lsfg::ID_LSFG_CMD_FIRST, Lsfg::ID_LSFG_CMD_LAST, OnUpdateLsfgCommand)
 
 	ON_COMMAND(ID_AUDIO_OPTIONS, OnMenuAudioOption)
 	ON_COMMAND(ID_SUBTITLES_OPTIONS, OnMenuSubtitlesOption)
@@ -701,6 +704,7 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	CMenuEx::ScaleFont();
 
 	WebDav::SetAuthPromptCallback(&WebDavUi::AuthPromptCallback);
+	Lsfg::LoadConfig();
 
 	if (s.bUseDarkTheme && s.bDarkMenu) {
 		SetColorMenu();
@@ -975,6 +979,7 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 void CMainFrame::OnDestroy()
 {
+	Lsfg::Shutdown();
 	WTSUnRegisterSessionNotification();
 
 	ShowTrayIcon(false);
@@ -1016,6 +1021,7 @@ void CMainFrame::OnClose()
 	DLog(L"CMainFrame::OnClose() : start");
 
 	m_bClosingState = true;
+	Lsfg::Shutdown();
 
 	m_EventCmdLineQueue.Reset();
 	m_ExitCmdLineQueue.Set();
@@ -1908,6 +1914,9 @@ void CMainFrame::ClipRectToMonitor(LPRECT prc)
 
 void CMainFrame::OnEnterSizeMove()
 {
+	KillTimer(TIMER_LSFG_SYNC);
+	Lsfg::SuspendTemporary();
+
 	m_bWndZoomed = false;
 
 	POINT cur_pos;
@@ -2135,6 +2144,10 @@ void CMainFrame::OnSize(UINT nType, int cx, int cy)
 	if (nType == SIZE_RESTORED || nType == SIZE_MINIMIZED || nType == SIZE_MAXIMIZED) {
 		m_bLeftMouseDown = FALSE;
 	}
+
+	if (Lsfg::IsEnabled()) {
+		SyncLsfgState(true);
+	}
 }
 
 void CMainFrame::OnDisplayChange() // untested, not sure if it's working...
@@ -2333,6 +2346,10 @@ void CMainFrame::OnActivateApp(BOOL bActive, DWORD dwThreadID)
 		if (!m_bHideCursor) {
 			StopAutoHideCursor();
 		}
+	}
+
+	if (Lsfg::IsEnabled()) {
+		SyncLsfgState(true);
 	}
 
 	if (m_bFullScreen) {
@@ -3052,6 +3069,12 @@ void CMainFrame::OnTimer(UINT_PTR nIDEvent)
 		case TIMER_PAUSE: {
 			KillTimer(TIMER_PAUSE);
 			SaveHistory();
+		}
+		break;
+		case TIMER_LSFG_SYNC: {
+			KillTimer(TIMER_LSFG_SYNC);
+			SyncLsfgState(false);
+			UpdatePlayerStatus();
 		}
 		break;
 	}
@@ -4275,6 +4298,8 @@ void CMainFrame::OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu)
 	}
 
 	MENUITEMINFOW mii = { sizeof(mii) };
+	int shadersPos = -1;
+	int lsfgPos = -1;
 
 	for (UINT i = 0; i < uiMenuCount; ++i) {
 		CMenu* sm = pPopupMenu->GetSubMenu(i);
@@ -4324,6 +4349,10 @@ void CMainFrame::OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu)
 			break;
 		case ID_SUBMENU_SHADERS:
 			pSubMenu = m_ShadersMenu.GetSubMenu(0);
+			shadersPos = static_cast<int>(i);
+			break;
+		case Lsfg::ID_SUBMENU_LSFG:
+			lsfgPos = static_cast<int>(i);
 			break;
 		case ID_SUBMENU_AUDIOLANG:
 			SetupAudioSubMenu();
@@ -4371,6 +4400,22 @@ void CMainFrame::OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu)
 		}
 	}
 
+	if (shadersPos >= 0 || lsfgPos >= 0) {
+		Lsfg::BuildPopupMenu(m_lsfgMenu);
+		const CStringW lsfgTitle = Lsfg::GetMenuRootTitle();
+		MENUITEMINFOW lsfgMii = { sizeof(lsfgMii) };
+		lsfgMii.fMask = MIIM_ID | MIIM_STATE | MIIM_SUBMENU | MIIM_STRING;
+		lsfgMii.wID = Lsfg::ID_SUBMENU_LSFG;
+		lsfgMii.fState = MF_ENABLED;
+		lsfgMii.hSubMenu = m_lsfgMenu.m_hMenu;
+		lsfgMii.dwTypeData = const_cast<LPWSTR>(lsfgTitle.GetString());
+		if (lsfgPos >= 0) {
+			pPopupMenu->SetMenuItemInfoW(static_cast<UINT>(lsfgPos), &lsfgMii, TRUE);
+		} else {
+			::InsertMenuItemW(pPopupMenu->GetSafeHmenu(), static_cast<UINT>(shadersPos + 1), TRUE, &lsfgMii);
+		}
+	}
+
 	uiMenuCount = pPopupMenu->GetMenuItemCount();
 	if (uiMenuCount == UINT(-1)) {
 		return;
@@ -4379,6 +4424,8 @@ void CMainFrame::OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu)
 	for (UINT i = 0; i < uiMenuCount; ++i) {
 		UINT nID = pPopupMenu->GetMenuItemID(i);
 		if (nID == ID_SEPARATOR || nID == UINT(-1)
+				|| nID == Lsfg::ID_SUBMENU_LSFG
+				|| (nID >= Lsfg::ID_LSFG_CMD_FIRST && nID <= Lsfg::ID_LSFG_CMD_LAST)
 				|| (nID >= ID_FAVORITES_FILE_START && nID <= ID_FAVORITES_FILE_END)
 				|| (nID >= ID_FAVORITES_DVD_START && nID <= ID_FAVORITES_DVD_END)
 				|| (nID >= ID_RECENT_FILE_START && nID <= ID_RECENT_FILE_END)
@@ -4538,6 +4585,12 @@ CString CMainFrame::UpdatePlayerStatus()
 					!(AfxGetAppSettings().bUseDarkTheme && m_wndToolBar.IsVisible()) &&
 					DXVAState::GetState()) {
 				msg.AppendFormat(L" [%s]", DXVAState::GetShortDescription());
+			}
+			if (!m_bAudioOnly && fs == State_Running && Lsfg::IsEnabled()) {
+				const CStringW lsfgBadge = Lsfg::GetActiveBadgeText();
+				if (!lsfgBadge.IsEmpty()) {
+					msg.AppendFormat(L" [%s]", lsfgBadge.GetString());
+				}
 			}
 		}
 	} else if (m_eMediaLoadState == MLS_CLOSING) {
@@ -4818,6 +4871,7 @@ void CMainFrame::OnFilePostOpenMedia(std::unique_ptr<OpenMediaData>& pOMD)
 	m_CMediaControls.Update();
 
 	m_bOpening = false;
+	SyncLsfgState(true);
 }
 
 void CMainFrame::OnFilePostCloseMedia()
@@ -8287,6 +8341,7 @@ void CMainFrame::OnPlayPlay()
 	MoveVideoWindow(false, true);
 	m_Lcd.SetStatusMessage(ResStr(IDS_CONTROLS_PLAYING), 3000);
 	SetPlayState(PS_PLAY);
+	SyncLsfgState(true);
 
 	OnTimer(TIMER_STREAMPOSPOLLER);
 
@@ -8396,6 +8451,7 @@ void CMainFrame::OnPlayPause()
 	}
 
 	SetPlayState(PS_PAUSE);
+	SyncLsfgState(false);
 }
 
 void CMainFrame::OnPlayPlayPause()
@@ -8496,6 +8552,7 @@ void CMainFrame::OnPlayStop()
 
 	DisableABRepeat();
 	SetPlayState(PS_STOP);
+	SyncLsfgState(false);
 }
 
 void CMainFrame::OnUpdatePlayPauseStop(CCmdUI* pCmdUI)
@@ -9049,6 +9106,40 @@ void CMainFrame::OnSelectShaders()
 	if (IDOK != CShaderCombineDlg(GetModalParent(), bEnableD3D11).DoModal()) {
 		return;
 	}
+}
+
+void CMainFrame::SyncLsfgState(bool bDelayed, bool bForceRestart)
+{
+	if (m_bClosingState || !::IsWindow(m_hWnd)) {
+		return;
+	}
+	if (bDelayed) {
+		SetTimer(TIMER_LSFG_SYNC, 150, nullptr);
+		return;
+	}
+	const bool bPlayingVideo = (m_eMediaLoadState == MLS_LOADED && !m_bAudioOnly && GetMediaState() == State_Running);
+	Lsfg::SyncPlaybackState(m_hWnd, m_wndView.GetSafeHwnd(), bPlayingVideo, m_bFullScreen, bForceRestart);
+}
+
+void CMainFrame::OnLsfgCommand(UINT nID)
+{
+	CStringW osdMsg;
+	bool bNeedResync = false;
+	if (Lsfg::HandleCommand(nID, GetModalParent(), osdMsg, bNeedResync)) {
+		if (!osdMsg.IsEmpty()) {
+			m_OSD.DisplayMessage(OSD_TOPLEFT, osdMsg, 3500);
+		}
+		if (bNeedResync) {
+			SyncLsfgState(false, true);
+		}
+		UpdatePlayerStatus();
+		m_wndToolBar.Invalidate();
+	}
+}
+
+void CMainFrame::OnUpdateLsfgCommand(CCmdUI* pCmdUI)
+{
+	Lsfg::UpdateCommandUI(pCmdUI);
 }
 
 void CMainFrame::OnMenuAudioOption()
@@ -11274,6 +11365,7 @@ void CMainFrame::ToggleFullscreen(bool fToNearest, bool fSwitchScreenResWhenHasT
 
 	UpdateThumbarButton();
 	UpdateThumbnailClip();
+	SyncLsfgState(true);
 }
 
 void CMainFrame::ToggleD3DFullscreen(bool fSwitchScreenResWhenHasTo)
@@ -11636,6 +11728,10 @@ void CMainFrame::MoveVideoWindow(bool bShowStats/* = false*/, bool bForcedSetVid
 			if (m_pMFVDC) {
 				m_pMFVDC->SetVideoPosition(nullptr, rVid);
 			}
+		}
+
+		if (Lsfg::IsEnabled()) {
+			SyncLsfgState(true);
 		}
 
 		if (m_bOpening) {
@@ -14759,6 +14855,7 @@ void CMainFrame::CloseMediaPrivate()
 	http::userAgent = s.strUserAgent;
 	Content::Online::Clear();
 	WebDav::CleanupTempFiles();
+	Lsfg::SuspendTemporary();
 
 	if (m_pMC) {
 		if (GetPlaybackMode() == PM_FILE && m_clsidCAP == CLSID_EVRAllocatorPresenter) {

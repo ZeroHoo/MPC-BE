@@ -270,6 +270,7 @@ class CMainFrame : public CFrameWnd, public CDropTarget, public CDPI
 	CMenu m_VideoFrameMenu;
 	CMenu m_PanScanMenu;
 	CMenu m_ShadersMenu;
+	CMenu m_lsfgMenu;
 	CMenu m_AfterPlaybackMenu;
 	CMenu m_NavigateMenu;
 
@@ -395,7 +396,8 @@ public:
 		TIMER_FLYBARWINDOWHIDER,
 		TIMER_DM_AUTOCHANGING,
 		TIMER_PAUSE,
-		TIMER_MOUSE_LEFT_LONGPRESS_SPEED
+		TIMER_MOUSE_LEFT_LONGPRESS_SPEED,
+		TIMER_LSFG_SYNC
 	};
 
 	void SetColorMenu();
@@ -913,6 +915,9 @@ public:
 	afx_msg void OnMenuAfterPlayback();
 
 	afx_msg void OnUpdatePlayerStatus(CCmdUI* pCmdUI);
+	void SyncLsfgState(bool bDelayed = false, bool bForceRestart = false);
+	afx_msg void OnLsfgCommand(UINT nID);
+	afx_msg void OnUpdateLsfgCommand(CCmdUI* pCmdUI);
 
 	afx_msg void OnBossKey();
 

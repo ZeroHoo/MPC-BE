@@ -24,6 +24,7 @@
 #include "DSUtil/DXVAState.h"
 #include "DSUtil/FileHandle.h"
 #include "WicUtils.h"
+#include "LsfgManager.h"
 #include "PlayerToolBar.h"
 
 constexpr auto ID_GPU = 99999999;
@@ -546,7 +547,7 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 	LRESULT lr = CDRF_DODEFAULT;
 
 	const auto& s = AfxGetAppSettings();
-	const auto bGPUIconShow = (m_pMainFrame->GetMediaState() != -1) && DXVAState::GetState() && m_hGPUIcon;
+	const auto bGPUIconShow = (m_pMainFrame->GetMediaState() != -1) && (DXVAState::GetState() || Lsfg::IsEnabled()) && m_hGPUIcon;
 	if (!bGPUIconShow) {
 		m_bGPUIconShow = false;
 	}
@@ -960,7 +961,13 @@ BOOL CPlayerToolBar::OnToolTipNotify(UINT id, NMHDR* pNMHDR, LRESULT* pResult)
 		s_strTipText = ResStr(IDS_AG_AUDIOLANG) + L" | " + ResStr(IDS_AG_OPTIONS);
 		break;
 	case ID_GPU:
-		s_strTipText = DXVAState::GetDescription();
+		s_strTipText = DXVAState::GetState() ? DXVAState::GetDescription() : L"";
+		if (Lsfg::IsEnabled()) {
+			if (!s_strTipText.IsEmpty()) {
+				s_strTipText += L"\n";
+			}
+			s_strTipText += Lsfg::GetDetailedTooltipText();
+		}
 		break;
 	default:
 		return FALSE;

@@ -218,6 +218,7 @@
     <ClCompile Include="vkCodes.cpp" />
     <ClCompile Include="WebClient.cpp" />
     <ClCompile Include="WebDavDlg.cpp" />
+    <ClCompile Include="LsfgManager.cpp" />
     <ClCompile Include="WebServer.cpp" />
     <ClCompile Include="WicUtils.cpp" />
     <ClCompile Include="WindowsUserChoice.cpp" />
@@ -362,6 +363,7 @@
     <ClInclude Include="vkCodes.h" />
     <ClInclude Include="WebClient.h" />
     <ClInclude Include="WebDavDlg.h" />
+    <ClInclude Include="LsfgManager.h" />
     <ClInclude Include="WebServer.h" />
     <ClInclude Include="WicUtils.h" />
     <ClInclude Include="Win10Api.h" />
