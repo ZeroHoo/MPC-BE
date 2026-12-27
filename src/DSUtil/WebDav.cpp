@@ -46,6 +46,7 @@ namespace {
 	constexpr size_t  kMaxDirCacheEntries = 16;
 	constexpr auto    kDirCacheTTL = std::chrono::seconds(60);
 	constexpr DWORD   kMaxSubtitleDownloadSize = 64u * MEGABYTE;
+	constexpr DWORD   kMaxHtmlDirSize = 4u * MEGABYTE;
 
 	constexpr LPCSTR kPropFindBody =
 		"<?xml version=\"1.0\" encoding=\"utf-8\"?>"
@@ -762,6 +763,243 @@ namespace {
 		}
 		return scheme + L"://" + authority + path.Left(dot) + newExt + extra;
 	}
+
+	CStringW DecodeHtmlEntities(CStringW s)
+	{
+		s.Replace(L"&amp;",  L"&");
+		s.Replace(L"&#38;",  L"&");
+		s.Replace(L"&quot;", L"\"");
+		s.Replace(L"&#39;",  L"'");
+		s.Replace(L"&apos;", L"'");
+		return s;
+	}
+
+	CStringW BytesToWide(const std::vector<BYTE>& body)
+	{
+		if (body.empty()) {
+			return {};
+		}
+		const char* p = reinterpret_cast<const char*>(body.data());
+		const int len = static_cast<int>(body.size());
+		int wlen = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, len, nullptr, 0);
+		UINT cp = CP_UTF8;
+		if (wlen <= 0) {
+			cp = CP_ACP;
+			wlen = ::MultiByteToWideChar(cp, 0, p, len, nullptr, 0);
+		}
+		if (wlen <= 0) {
+			return {};
+		}
+		CStringW out;
+		::MultiByteToWideChar(cp, 0, p, len, out.GetBuffer(wlen), wlen);
+		out.ReleaseBuffer(wlen);
+		return out;
+	}
+
+	bool ParseHtmlAutoIndex(const std::vector<BYTE>& body, const CStringW& baseReqUrl, std::vector<WebDav::ItemInfo>& outItems)
+	{
+		outItems.clear();
+		const CStringW html = BytesToWide(body);
+		if (html.IsEmpty()) {
+			return false;
+		}
+
+		CStringW baseSlash = WebDav::TrimTrailingSlash(WebDav::NormalizeUrl(baseReqUrl)) + L"/";
+		CStringW scheme, host, authority, reqPath, extra;
+		INTERNET_PORT port = 0;
+		bool bHttps = false;
+		if (!SplitUrlParts(baseSlash, scheme, host, port, bHttps, authority, reqPath, extra)) {
+			return false;
+		}
+		const CStringW baseOrigin = scheme + L"://" + authority;
+
+		CStringW htmlLower = html;
+		htmlLower.MakeLower();
+
+		std::vector<CStringW> seenKeys;
+		int pos = 0;
+		for (;;) {
+			const int tagStart = htmlLower.Find(L"<a", pos);
+			if (tagStart < 0) {
+				break;
+			}
+			const int nextChPos = tagStart + 2;
+			if (nextChPos >= htmlLower.GetLength()) {
+				break;
+			}
+			const wchar_t nextCh = htmlLower[nextChPos];
+			if (nextCh != L' ' && nextCh != L'\t' && nextCh != L'\r' && nextCh != L'\n') {
+				pos = nextChPos;
+				continue;
+			}
+			const int tagEnd = htmlLower.Find(L'>', nextChPos);
+			if (tagEnd < 0) {
+				break;
+			}
+			pos = tagEnd + 1;
+
+			const CStringW attrsLower = htmlLower.Mid(nextChPos, tagEnd - nextChPos);
+			const int hrefIdx = attrsLower.Find(L"href");
+			if (hrefIdx < 0) {
+				continue;
+			}
+			int valStart = nextChPos + hrefIdx + 4;
+			while (valStart < tagEnd && (html[valStart] == L' ' || html[valStart] == L'\t' || html[valStart] == L'\r' || html[valStart] == L'\n')) {
+				++valStart;
+			}
+			if (valStart >= tagEnd || html[valStart] != L'=') {
+				continue;
+			}
+			++valStart;
+			while (valStart < tagEnd && (html[valStart] == L' ' || html[valStart] == L'\t' || html[valStart] == L'\r' || html[valStart] == L'\n')) {
+				++valStart;
+			}
+			if (valStart >= tagEnd) {
+				continue;
+			}
+
+			CStringW href;
+			const wchar_t quote = html[valStart];
+			if (quote == L'"' || quote == L'\'') {
+				const int qEnd = html.Find(quote, valStart + 1);
+				if (qEnd < 0 || qEnd > tagEnd) {
+					continue;
+				}
+				href = html.Mid(valStart + 1, qEnd - valStart - 1);
+			} else {
+				int valEnd = valStart;
+				while (valEnd < tagEnd && html[valEnd] != L' ' && html[valEnd] != L'\t' && html[valEnd] != L'\r' && html[valEnd] != L'\n') {
+					++valEnd;
+				}
+				href = html.Mid(valStart, valEnd - valStart);
+			}
+
+			href = DecodeHtmlEntities(href);
+			href.Trim();
+			if (href.IsEmpty()) {
+				continue;
+			}
+			if (href[0] == L'#' || href[0] == L'?') {
+				continue;
+			}
+			if (StartsWithNoCase(href, L"javascript:") || StartsWithNoCase(href, L"mailto:")) {
+				continue;
+			}
+			if (href == L"." || href == L"./" || href == L".." || href == L"../" || href == L"/") {
+				continue;
+			}
+
+			const int fragPos = href.FindOneOf(L"?#");
+			if (fragPos >= 0) {
+				href.Truncate(fragPos);
+			}
+			if (href.IsEmpty()) {
+				continue;
+			}
+
+			const bool isDir = EndsWith(href, L"/");
+			CStringW resolved;
+			if (StartsWithNoCase(href, L"http://") || StartsWithNoCase(href, L"https://")) {
+				resolved = WebDav::NormalizeUrl(href);
+			} else if (href[0] == L'/') {
+				resolved = ResolveHrefUrl(baseOrigin, href);
+			} else {
+				resolved = WebDav::NormalizeUrl(baseSlash + href);
+			}
+
+			resolved = WebDav::TrimTrailingSlash(resolved);
+			if (resolved.GetLength() <= baseSlash.GetLength()) {
+				continue;
+			}
+			if (!StartsWithNoCase(resolved, baseSlash)) {
+				continue;
+			}
+
+			const CStringW relPart = resolved.Mid(baseSlash.GetLength());
+			if (relPart.IsEmpty() || relPart == L"." || relPart == L".." || relPart.Find(L'/') >= 0) {
+				continue;
+			}
+
+			CStringW key = resolved;
+			key.MakeLower();
+			if (std::find(seenKeys.begin(), seenKeys.end(), key) != seenKeys.end()) {
+				continue;
+			}
+			seenKeys.push_back(std::move(key));
+
+			WebDav::ItemInfo item;
+			item.isDirectory = isDir;
+			item.hrefUrl = resolved;
+			item.displayName = WebDav::GetDisplayNameFromUrl(resolved);
+			if (!item.displayName.IsEmpty()) {
+				outItems.push_back(std::move(item));
+			}
+		}
+
+		return !outItems.empty()
+			|| htmlLower.Find(L"index of") >= 0
+			|| (htmlLower.Find(L"<hr>") >= 0 && htmlLower.Find(L"../") >= 0);
+	}
+
+	HRESULT FetchHtmlDirectory(LPCWSTR rawUrl, std::vector<WebDav::ItemInfo>& outItems, bool bBypassCache)
+	{
+		outItems.clear();
+		if (!rawUrl || !*rawUrl) {
+			return E_INVALIDARG;
+		}
+
+		const CStringW normNoSlash = WebDav::TrimTrailingSlash(WebDav::NormalizeUrl(rawUrl));
+		if (!bBypassCache && LookupDirCache(normNoSlash, outItems)) {
+			return S_OK;
+		}
+
+		const CStringW reqUrl = normNoSlash + L"/";
+		CHTTPAsync http;
+		HRESULT hr = http.Connect(reqUrl, http::connectTimeout);
+		if (FAILED(hr)) {
+			const DWORD status = http.GetStatusCode();
+			return (status == HTTP_STATUS_DENIED) ? E_ACCESSDENIED : hr;
+		}
+		const DWORD status = http.GetStatusCode();
+		if (status != HTTP_STATUS_OK) {
+			return (status == HTTP_STATUS_DENIED) ? E_ACCESSDENIED : E_FAIL;
+		}
+
+		const CStringA& ct = http.GetContentType();
+		if (!ct.IsEmpty() && ct.Find("text/html") < 0 && ct.Find("application/xhtml") < 0) {
+			return E_FAIL;
+		}
+
+		std::vector<BYTE> body;
+		std::vector<BYTE> chunk(32 * KILOBYTE);
+		for (;;) {
+			DWORD read = 0;
+			hr = http.Read(chunk.data(), static_cast<DWORD>(chunk.size()), read, http::readTimeout);
+			if (FAILED(hr)) {
+				break;
+			}
+			if (read) {
+				if (body.size() + read > kMaxHtmlDirSize) {
+					return E_FAIL;
+				}
+				body.insert(body.end(), chunk.begin(), chunk.begin() + read);
+			}
+			if (hr == S_FALSE || read == 0) {
+				break;
+			}
+		}
+
+		if (http.IsCompressed()) {
+			http.GetUncompressed(body);
+		}
+
+		if (!ParseHtmlAutoIndex(body, reqUrl, outItems)) {
+			return E_FAIL;
+		}
+
+		StoreDirCache(normNoSlash, outItems);
+		return S_OK;
+	}
 } // namespace
 
 namespace WebDav {
@@ -1119,22 +1357,63 @@ namespace WebDav {
 		InvalidateDirCache();
 	}
 
+	bool LoadTabFolderRoot(const CStringW& mpcpl_fn, CStringW& outFolderPath)
+	{
+		outFolderPath.Empty();
+		if (mpcpl_fn.IsEmpty() || !AfxGetApp()) {
+			return false;
+		}
+		const CStringW id = TabIdFromFilename(mpcpl_fn);
+		CProfile& profile = AfxGetProfile();
+		if (!profile.ReadString(kProfileSection, id + L"_FolderPath", outFolderPath)) {
+			return false;
+		}
+		outFolderPath.Trim();
+		if (outFolderPath == L".\\") {
+			outFolderPath.Empty();
+			return false;
+		}
+		return !outFolderPath.IsEmpty();
+	}
+
+	void SaveTabFolderRoot(const CStringW& mpcpl_fn, const CStringW& folderPath)
+	{
+		if (mpcpl_fn.IsEmpty() || !AfxGetApp()) {
+			return;
+		}
+		const CStringW id = TabIdFromFilename(mpcpl_fn);
+		CProfile& profile = AfxGetProfile();
+		CStringW trimmed = folderPath;
+		trimmed.Trim();
+		if (trimmed.IsEmpty() || trimmed == L".\\") {
+			profile.DeleteValue(kProfileSection, id + L"_FolderPath");
+		} else {
+			profile.WriteString(kProfileSection, id + L"_FolderPath", trimmed);
+		}
+		profile.Flush(true);
+	}
+
 	void DeleteTabAccount(const CStringW& mpcpl_fn)
 	{
-		if (!IsWebDavTab(mpcpl_fn) || !AfxGetApp()) {
+		if (!AfxGetApp()) {
 			return;
 		}
 
 		const CStringW id = TabIdFromFilename(mpcpl_fn);
 		CProfile& profile = AfxGetProfile();
-		profile.DeleteValue(kProfileSection, id + L"_Title");
-		profile.DeleteValue(kProfileSection, id + L"_Url");
-		profile.DeleteValue(kProfileSection, id + L"_User");
-		profile.DeleteValue(kProfileSection, id + L"_Pass");
-		profile.Flush(true);
+		profile.DeleteValue(kProfileSection, id + L"_FolderPath");
+		if (IsWebDavTab(mpcpl_fn)) {
+			profile.DeleteValue(kProfileSection, id + L"_Title");
+			profile.DeleteValue(kProfileSection, id + L"_Url");
+			profile.DeleteValue(kProfileSection, id + L"_User");
+			profile.DeleteValue(kProfileSection, id + L"_Pass");
+			profile.Flush(true);
 
-		ReloadProfileCreds();
-		InvalidateDirCache();
+			ReloadProfileCreds();
+			InvalidateDirCache();
+		} else {
+			profile.Flush(true);
+		}
 	}
 
 	CStringW GetTabRootOrDefault(const CStringW& mpcpl_fn)
@@ -1142,6 +1421,10 @@ namespace WebDav {
 		AccountConfig cfg;
 		if (LoadTabAccount(mpcpl_fn, cfg) && !cfg.rootUrl.IsEmpty()) {
 			return cfg.rootUrl;
+		}
+		CStringW folderPath;
+		if (LoadTabFolderRoot(mpcpl_fn, folderPath) && !folderPath.IsEmpty()) {
+			return folderPath;
 		}
 		return L".\\";
 	}
@@ -1290,6 +1573,14 @@ namespace WebDav {
 			return S_OK;
 		}
 
+		if (hr != E_ACCESSDENIED) {
+			std::vector<ItemInfo> htmlItems;
+			if (SUCCEEDED(FetchHtmlDirectory(url, htmlItems, true))) {
+				inoutUrl = url;
+				return S_OK;
+			}
+		}
+
 		// Restore previous session credentials if test failed
 		{
 			std::lock_guard<std::mutex> lock(g_credMutex);
@@ -1351,7 +1642,9 @@ namespace WebDav {
 
 		std::vector<ItemInfo> items;
 		if (FAILED(PropFind(folderUrl, 1, items, nullptr, bForceRefresh))) {
-			return false;
+			if (FAILED(FetchHtmlDirectory(folderUrl, items, bForceRefresh))) {
+				return false;
+			}
 		}
 
 		for (auto& item : items) {

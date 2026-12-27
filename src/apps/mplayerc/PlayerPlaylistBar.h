@@ -218,6 +218,7 @@ private:
 	enum {
 		LEFT,
 		RIGHT,
+		ADD,
 		MENU
 	};
 	struct tab_button_t {
@@ -225,9 +226,10 @@ private:
 		CRect r;
 		bool bVisible = false;
 	};
-	tab_button_t m_tab_buttons[3] = {
+	tab_button_t m_tab_buttons[4] = {
 		{L"<"},
 		{L">"},
+		{L"+", {}, true},
 		{L"::", {}, true}
 	};
 
@@ -385,6 +387,11 @@ public:
 	bool IsShuffle() const;
 
 	void SelectDefaultPlaylist();
+
+	void OpenAddSourceDialog(int preferredKind = 2);
+	void EditSourceTab(size_t tabIdx);
+	void ActivateTab(size_t tabIdx);
+	void ShowQuickSourceMenu(CPoint ptScreen);
 
 	bool CheckAudioInCurrent(const CString& fn);
 	void AddAudioToCurrent(const CString& fn);

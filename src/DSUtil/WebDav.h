@@ -76,6 +76,8 @@ namespace WebDav {
 	CStringW TabIdFromFilename(const CStringW& mpcpl_fn);
 	bool LoadTabAccount(const CStringW& mpcpl_fn, AccountConfig& outCfg);
 	void SaveTabAccount(const AccountConfig& cfg);
+	bool LoadTabFolderRoot(const CStringW& mpcpl_fn, CStringW& outFolderPath);
+	void SaveTabFolderRoot(const CStringW& mpcpl_fn, const CStringW& folderPath);
 	void DeleteTabAccount(const CStringW& mpcpl_fn);
 	CStringW GetTabRootOrDefault(const CStringW& mpcpl_fn);
 	bool NavigateParentUrl(const CStringW& tabMpcplFn, CStringW& inoutUrl);

@@ -23,6 +23,21 @@
 #include "DSUtil/WebDav.h"
 
 namespace WebDavUi {
+	enum class SourceKind : int {
+		BasicPlaylist = 0,
+		LocalFolder   = 1,
+		WebDavHttp    = 2,
+	};
+
+	struct SourceDialogConfig {
+		bool                  bEditExisting = false;
+		SourceKind            kind          = SourceKind::WebDavHttp;
+		CStringW              title;
+		CStringW              localFolderPath;
+		WebDav::AccountConfig webdav;
+	};
+
+	bool ShowSourceDialog(CWnd* pParent, SourceDialogConfig& inoutCfg);
 	bool ShowConfigDialog(CWnd* pParent, WebDav::AccountConfig& inoutCfg);
 
 	WebDav::AuthPromptResult AuthPromptCallback(
@@ -33,4 +48,13 @@ namespace WebDavUi {
 		CStringW& inoutUser,
 		CStringW& outPass,
 		bool& outRemember);
+
+	// Pure-ASCII-callable Chinese UI labels for PlayerToolBar & PlayerPlaylistBar
+	LPCWSTR GetToolbarPlaylistTooltip();
+	LPCWSTR GetMenuToggleSidebarText();
+	LPCWSTR GetMenuAddSourceText();
+	LPCWSTR GetMenuEditSourceText();
+	LPCWSTR GetMenuRefreshDirText();
+	LPCWSTR GetMenuHistoryWindowText();
+	LPCWSTR GetMenuEmptyHistoryText();
 }

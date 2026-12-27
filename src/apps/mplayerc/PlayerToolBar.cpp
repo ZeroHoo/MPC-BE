@@ -25,8 +25,10 @@
 #include "DSUtil/FileHandle.h"
 #include "WicUtils.h"
 #include "LsfgManager.h"
+#include "WebDavDlg.h"
 #include "PlayerToolBar.h"
 
+constexpr auto ID_PLAYLIST_BTN = 99999998;
 constexpr auto ID_GPU = 99999999;
 
 // CPlayerToolBar
@@ -464,7 +466,7 @@ int CPlayerToolBar::GetVolume()
 
 int CPlayerToolBar::GetMinWidth()
 {
-	return m_nButtonHeight * 12 + 155 + m_nWidthIncrease;
+	return m_nButtonHeight * 12 + 180 + m_nWidthIncrease;
 }
 
 void CPlayerToolBar::SetVolume(int volume)
@@ -524,6 +526,7 @@ BEGIN_MESSAGE_MAP(CPlayerToolBar, CToolBar)
 	ON_WM_RBUTTONDOWN()
 	ON_NOTIFY_EX_RANGE(TTN_NEEDTEXTW, 0, 0xFFFF, OnToolTipNotify)
 	ON_WM_MOUSEMOVE()
+	ON_WM_MOUSELEAVE()
 
 	ON_UPDATE_COMMAND_UI(ID_NAVIGATE_AUDIO, OnUpdateAudio)
 	ON_UPDATE_COMMAND_UI(ID_NAVIGATE_SUBTITLES, OnUpdateSubtitle)
@@ -645,6 +648,8 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 				}
 			}
 
+			DrawPlaylistButton(dc);
+
 			if (bGPUIconShow) {
 				CRect rSub;
 				GetItemRect(10, &rSub);
@@ -655,10 +660,11 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 				m_bGPUIconShow = false;
 				m_GPUIconRect.SetRectEmpty();
 
-				if (rSub.right < rVolume.left - m_nGPUIconWidth) {
+				const int gpuRightLimit = m_bPlaylistBtnShow ? (m_PlaylistBtnRect.left - 6) : (rVolume.left - 8);
+				if (rSub.right < gpuRightLimit - m_nGPUIconWidth) {
 					m_bGPUIconShow = true;
 
-					const int xLeft = rVolume.left - 8 - m_nGPUIconWidth;
+					const int xLeft = gpuRightLimit - m_nGPUIconWidth;
 					const int yTop  = r.CenterPoint().y - (m_nGPUIconHeight / 2);
 					m_GPUIconRect.SetRect(xLeft, yTop, xLeft + m_nGPUIconWidth, yTop + m_nGPUIconHeight);
 
@@ -701,6 +707,8 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 				GetItemRect(sep[j], &r);
 				dc.FillSolidRect(r, GetSysColor(COLOR_BTNFACE));
 			}
+
+			DrawPlaylistButton(dc);
 
 			dc.Detach();
 
@@ -809,8 +817,92 @@ void CPlayerToolBar::OnNcPaint()
 	::ReleaseDC(m_hWnd, pDC->m_hDC);
 }
 
+void CPlayerToolBar::DrawPlaylistButton(CDC& dc)
+{
+	CRect rSub, rSep, rVolume;
+	GetItemRect(10, &rSub);
+	GetItemRect(11, &rSep);
+	GetItemRect(12, &rVolume);
+
+	m_bPlaylistBtnShow = false;
+	m_PlaylistBtnRect.SetRectEmpty();
+
+	const int btnSize = m_nButtonHeight + 6;
+	const int xLeft = rVolume.left - 6 - btnSize;
+	if (rSub.right + 4 >= xLeft) {
+		return;
+	}
+
+	m_bPlaylistBtnShow = true;
+	const int yTop = rSep.CenterPoint().y - (btnSize / 2);
+	m_PlaylistBtnRect.SetRect(xLeft, yTop, xLeft + btnSize, yTop + btnSize);
+
+	const bool bOpen = m_pMainFrame && m_pMainFrame->m_wndPlaylistBar.IsWindowVisible();
+	const bool bDark = AfxGetAppSettings().bUseDarkTheme;
+
+	COLORREF crIcon = bDark ? RGB(195, 200, 208) : ::GetSysColor(COLOR_BTNTEXT);
+	if (bOpen) {
+		CBrush brFill(RGB(232, 184, 24));
+		CPen penBorder(PS_SOLID, 1, RGB(245, 204, 60));
+		CBrush* pOldBr = dc.SelectObject(&brFill);
+		CPen* pOldPen = dc.SelectObject(&penBorder);
+		dc.RoundRect(&m_PlaylistBtnRect, CPoint(5, 5));
+		dc.SelectObject(pOldPen);
+		dc.SelectObject(pOldBr);
+		crIcon = RGB(28, 28, 28);
+	} else if (m_bPlaylistBtnHot) {
+		CBrush brFill(bDark ? RGB(65, 70, 78) : ::GetSysColor(COLOR_3DHILIGHT));
+		CPen penBorder(PS_SOLID, 1, bDark ? RGB(170, 175, 185) : ::GetSysColor(COLOR_HIGHLIGHT));
+		CBrush* pOldBr = dc.SelectObject(&brFill);
+		CPen* pOldPen = dc.SelectObject(&penBorder);
+		dc.RoundRect(&m_PlaylistBtnRect, CPoint(5, 5));
+		dc.SelectObject(pOldPen);
+		dc.SelectObject(pOldBr);
+		if (bDark) {
+			crIcon = RGB(245, 245, 245);
+		}
+	}
+
+	CRect rcIcon = m_PlaylistBtnRect;
+	const int pad = std::max(4, btnSize / 5);
+	rcIcon.DeflateRect(pad, pad);
+	const int barH = std::max(2, btnSize / 10);
+	const int dotW = barH;
+	const int gap = std::max(2, barH);
+	const int xBar = rcIcon.left + dotW + gap;
+	const int spanY = rcIcon.Height() - barH;
+	if (rcIcon.Width() > dotW + gap && spanY >= 0) {
+		const int ys[3] = {
+			rcIcon.top,
+			rcIcon.top + spanY / 2,
+			rcIcon.bottom - barH
+		};
+		for (int y : ys) {
+			dc.FillSolidRect(rcIcon.left, y, dotW, barH, crIcon);
+			dc.FillSolidRect(xBar, y, rcIcon.right - xBar, barH, crIcon);
+		}
+	}
+}
+
 void CPlayerToolBar::OnMouseMove(UINT nFlags, CPoint point)
 {
+	const bool bHot = m_bPlaylistBtnShow && m_PlaylistBtnRect.PtInRect(point);
+	if (bHot != m_bPlaylistBtnHot) {
+		m_bPlaylistBtnHot = bHot;
+		InvalidateRect(&m_PlaylistBtnRect, FALSE);
+	}
+	if (bHot) {
+		::SetCursor(AfxGetApp()->LoadStandardCursor(IDC_HAND));
+		if (!m_bTrackingMouse) {
+			TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, m_hWnd, 0 };
+			if (::TrackMouseEvent(&tme)) {
+				m_bTrackingMouse = true;
+			}
+		}
+		__super::OnMouseMove(nFlags, point);
+		return;
+	}
+
 	int i = getHitButtonIdx(point);
 
 	if (i == -1 || (GetButtonStyle(i) & (TBBS_SEPARATOR | TBBS_DISABLED))) {
@@ -821,6 +913,16 @@ void CPlayerToolBar::OnMouseMove(UINT nFlags, CPoint point)
 	}
 
 	__super::OnMouseMove(nFlags, point);
+}
+
+void CPlayerToolBar::OnMouseLeave()
+{
+	m_bTrackingMouse = false;
+	if (m_bPlaylistBtnHot) {
+		m_bPlaylistBtnHot = false;
+		InvalidateRect(&m_PlaylistBtnRect, FALSE);
+	}
+	__super::OnMouseLeave();
 }
 
 BOOL CPlayerToolBar::OnPlay(UINT nID)
@@ -873,6 +975,12 @@ BOOL CPlayerToolBar::OnPause(UINT nID)
 
 void CPlayerToolBar::OnLButtonDown(UINT nFlags, CPoint point)
 {
+	if (m_bPlaylistBtnShow && m_PlaylistBtnRect.PtInRect(point)) {
+		::SetCursor(AfxGetApp()->LoadStandardCursor(IDC_HAND));
+		m_pMainFrame->PostMessageW(WM_COMMAND, ID_VIEW_PLAYLIST);
+		return;
+	}
+
 	OAFilterState fs = m_pMainFrame->GetMediaState();
 	int i = getHitButtonIdx(point);
 
@@ -960,6 +1068,9 @@ BOOL CPlayerToolBar::OnToolTipNotify(UINT id, NMHDR* pNMHDR, LRESULT* pResult)
 	case ID_NAVIGATE_AUDIO:
 		s_strTipText = ResStr(IDS_AG_AUDIOLANG) + L" | " + ResStr(IDS_AG_OPTIONS);
 		break;
+	case ID_PLAYLIST_BTN:
+		s_strTipText = WebDavUi::GetToolbarPlaylistTooltip();
+		break;
 	case ID_GPU:
 		s_strTipText = DXVAState::GetState() ? DXVAState::GetDescription() : L"";
 		if (Lsfg::IsEnabled()) {
@@ -981,6 +1092,13 @@ BOOL CPlayerToolBar::OnToolTipNotify(UINT id, NMHDR* pNMHDR, LRESULT* pResult)
 
 void CPlayerToolBar::OnRButtonDown(UINT nFlags, CPoint point)
 {
+	if (m_bPlaylistBtnShow && m_PlaylistBtnRect.PtInRect(point)) {
+		CPoint ptScreen = point;
+		ClientToScreen(&ptScreen);
+		m_pMainFrame->m_wndPlaylistBar.ShowQuickSourceMenu(ptScreen);
+		return;
+	}
+
 	int Idx = getHitButtonIdx(point);
 
 	if (Idx == 1) {
@@ -1006,7 +1124,14 @@ INT_PTR CPlayerToolBar::OnToolHitTest(CPoint point, TOOLINFO* pTI) const
 {
 	auto id = __super::OnToolHitTest(point, pTI);
 	if (id == -1 && pTI) {
-		if (m_bGPUIconShow && m_GPUIconRect.PtInRect(point)) {
+		if (m_bPlaylistBtnShow && m_PlaylistBtnRect.PtInRect(point)) {
+			id = ID_PLAYLIST_BTN;
+
+			pTI->hwnd     = m_hWnd;
+			pTI->uId      = id;
+			pTI->rect     = m_PlaylistBtnRect;
+			pTI->lpszText = LPSTR_TEXTCALLBACKW;
+		} else if (m_bGPUIconShow && m_GPUIconRect.PtInRect(point)) {
 			id = ID_GPU;
 
 			pTI->hwnd     = m_hWnd;

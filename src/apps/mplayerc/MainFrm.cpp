@@ -16293,6 +16293,9 @@ void CMainFrame::SetupRecentFilesSubMenu()
 				}
 
 				if (isUrl) {
+					if (WebDav::IsHttpOrWebDavUrl(str)) {
+						Unescape(str);
+					}
 					EllipsisURL(str, 100);
 				} else {
 					EllipsisText(str, 100);

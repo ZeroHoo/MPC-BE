@@ -46,6 +46,13 @@ private:
 	bool		m_bGPUIconShow = false;
 	CRect		m_GPUIconRect;
 
+	bool		m_bPlaylistBtnShow = false;
+	bool		m_bPlaylistBtnHot = false;
+	bool		m_bTrackingMouse = false;
+	CRect		m_PlaylistBtnRect;
+
+	void		DrawPlaylistButton(CDC& dc);
+
 	CImageList	m_imgListActive;
 	CImageList	m_imgListDisabled;
 
@@ -109,6 +116,7 @@ protected:
 	afx_msg void OnRButtonDown(UINT nFlags, CPoint point);
 	afx_msg BOOL OnToolTipNotify(UINT id, NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+	afx_msg void OnMouseLeave();
 
 	afx_msg void OnUpdateAudio(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateSubtitle(CCmdUI* pCmdUI);

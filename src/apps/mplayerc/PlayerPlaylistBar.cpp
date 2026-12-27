@@ -51,6 +51,10 @@
 #define ID_PLSMENU_POSITION_FLOAT  2009
 #define ID_PLSMENU_ADD_WEBDAV      2010
 #define ID_PLSMENU_EDIT_WEBDAV     2011
+#define ID_PLSMENU_ADD_SOURCE      2012
+#define ID_PLSMENU_EDIT_SOURCE     2013
+#define ID_PLSMENU_SHOW_HISTORY    2014
+#define ID_PLSMENU_REFRESH_DIR     2015
 
 static WCHAR LastChar(const CStringW& str)
 {
@@ -2963,8 +2967,14 @@ void CPlayerPlaylistBar::OnWindowPosChanged(WINDOWPOS* lpwndpos)
 	if (lpwndpos->flags & SWP_HIDEWINDOW) {
 		m_bVisible = false;
 		m_pMainFrame->SetFocus();
+		if (::IsWindow(m_pMainFrame->m_wndToolBar.GetSafeHwnd())) {
+			m_pMainFrame->m_wndToolBar.Invalidate();
+		}
 	} else if (lpwndpos->flags & SWP_SHOWWINDOW) {
 		m_bVisible = true;
+		if (::IsWindow(m_pMainFrame->m_wndToolBar.GetSafeHwnd())) {
+			m_pMainFrame->m_wndToolBar.Invalidate();
+		}
 	}
 }
 
@@ -3364,6 +3374,18 @@ void CPlayerPlaylistBar::OnLButtonDblClk(UINT nFlags, CPoint point)
 
 	if (!rcBar.PtInRect(point)) {
 		__super::OnLButtonDblClk(nFlags, point);
+		return;
+	}
+
+	if (m_rcTPage.PtInRect(point)) {
+		for (size_t i = 0; i < m_tabs.size(); i++) {
+			if (m_tabs[i].r.PtInRect(point)) {
+				if (i > 0 || m_tabs[i].type == PL_EXPLORER) {
+					EditSourceTab(i);
+				}
+				return;
+			}
+		}
 	}
 }
 
@@ -3379,6 +3401,9 @@ void CPlayerPlaylistBar::OnLButtonDown(UINT nFlags, CPoint point)
 	if (m_tab_buttons[MENU].r.PtInRect(point)) {
 		TOnMenu();
 		return;
+	} else if (m_tab_buttons[ADD].bVisible && m_tab_buttons[ADD].r.PtInRect(point)) {
+		OpenAddSourceDialog(2);
+		return;
 	} else if (point.x < m_tab_buttons[MENU].r.left) {
 		if (m_tab_buttons[RIGHT].bVisible && m_tab_buttons[RIGHT].r.PtInRect(point)) {
 			TSetOffset();
@@ -3388,7 +3413,7 @@ void CPlayerPlaylistBar::OnLButtonDown(UINT nFlags, CPoint point)
 			TSetOffset(true);
 			TCalcLayout();
 			TDrawBar();
-		} else {
+		} else if (m_rcTPage.PtInRect(point)) {
 			for (size_t i = 0; i < m_tabs.size(); i++) {
 				if (m_tabs[i].r.PtInRect(point)) {
 					SavePlaylist();
@@ -3587,6 +3612,19 @@ void CPlayerPlaylistBar::OnContextMenu(CWnd* /*pWnd*/, CPoint p)
 	ScreenToClient(&pt);
 
 	if (rcBar.PtInRect(pt)) {
+		if (m_rcTPage.PtInRect(pt)) {
+			for (size_t i = 0; i < m_tabs.size(); i++) {
+				if (m_tabs[i].r.PtInRect(pt)) {
+					if (m_nCurPlayListIndex != i) {
+						SavePlaylist();
+						curPlayList.m_nFocused_idx = TGetFocusedElement();
+						m_nCurPlayListIndex = i;
+						TSelectTab();
+					}
+					break;
+				}
+			}
+		}
 		TOnMenu(true);
 		return;
 	}
@@ -4176,36 +4214,33 @@ void CPlayerPlaylistBar::TCalcLayout()
 
 	const int wSysButton = rcTabBar.Height();
 
-	m_rcTPage = rcTabBar;
-	m_rcTPage.right = rcTabBar.right - wSysButton;
-
-	m_tab_buttons[RIGHT].bVisible = false;
-	m_tab_buttons[LEFT].bVisible = false;
+	m_tab_buttons[MENU].r = rcTabBar;
+	m_tab_buttons[MENU].r.left = rcTabBar.right - wSysButton;
+	m_tab_buttons[MENU].r.right = m_tab_buttons[MENU].r.left + wSysButton;
+	m_tab_buttons[MENU].bVisible = true;
+	m_tab_buttons[ADD].bVisible = true;
 
 	int wTsSize = 0;
 	for (size_t i = 0; i < m_tabs.size(); i++) {
 		wTsSize += mdc.GetTextExtent(m_tabs[i].name).cx + WIDTH_TABBUTTON;
 	}
-	m_tab_buttons[MENU].r = rcTabBar;
-	m_tab_buttons[MENU].r.left = rcTabBar.right - wSysButton;
-	m_tab_buttons[MENU].r.right = m_tab_buttons[MENU].r.left + wSysButton;
 
-
-	if (wTsSize > rcTabBar.right - wSysButton || m_cntOffset > 0) {
-		m_rcTPage.left = rcTabBar.left + wSysButton;
-		m_rcTPage.right = rcTabBar.right - wSysButton * 2 - 3;
-		m_tab_buttons[LEFT].r = rcTabBar;
-		m_tab_buttons[RIGHT].r = rcTabBar;
-		m_tab_buttons[LEFT].bVisible = true;
-		m_tab_buttons[RIGHT].bVisible = true;
-		m_tab_buttons[RIGHT].r.left = rcTabBar.right - wSysButton * 2;
-		m_tab_buttons[RIGHT].r.right = m_tab_buttons[RIGHT].r.left + wSysButton;
-		m_tab_buttons[LEFT].r.left = rcTabBar.left;
-		m_tab_buttons[LEFT].r.right = m_tab_buttons[LEFT].r.left + wSysButton;
-
-	}
-	else if (wTsSize <= rcTabBar.right - wSysButton) {
+	const int availNoScroll = rcTabBar.Width() - wSysButton * 2 - 4;
+	if (wTsSize <= availNoScroll && m_cntOffset == 0) {
+		m_tab_buttons[LEFT].bVisible = false;
+		m_tab_buttons[RIGHT].bVisible = false;
+		m_rcTPage = rcTabBar;
 		m_rcTPage.left = rcTabBar.left;
+		m_rcTPage.right = rcTabBar.right - wSysButton * 2 - 2;
+	} else {
+		m_tab_buttons[LEFT].bVisible = true;
+		m_tab_buttons[LEFT].r = CRect(rcTabBar.left, rcTabBar.top, rcTabBar.left + wSysButton, rcTabBar.bottom);
+		m_tab_buttons[ADD].r = CRect(rcTabBar.right - wSysButton * 2 - 1, rcTabBar.top, rcTabBar.right - wSysButton - 1, rcTabBar.bottom);
+		m_tab_buttons[RIGHT].bVisible = true;
+		m_tab_buttons[RIGHT].r = CRect(m_tab_buttons[ADD].r.left - wSysButton - 1, rcTabBar.top, m_tab_buttons[ADD].r.left - 1, rcTabBar.bottom);
+		m_rcTPage = rcTabBar;
+		m_rcTPage.left = m_tab_buttons[LEFT].r.right + 1;
+		m_rcTPage.right = m_tab_buttons[RIGHT].r.left - 2;
 	}
 
 	for (size_t i = 0; i < m_tabs.size(); i++) {
@@ -4223,12 +4258,17 @@ void CPlayerPlaylistBar::TCalcLayout()
 		}
 	}
 
+	if (!m_tab_buttons[RIGHT].bVisible) {
+		const int addLeft = m_tabs.empty() ? rcTabBar.left : std::min(m_tabs.back().r.right + 2, m_tab_buttons[MENU].r.left - wSysButton - 1);
+		m_tab_buttons[ADD].r = CRect(addLeft, rcTabBar.top, addLeft + wSysButton, rcTabBar.bottom);
+	}
+
 	mdc.DeleteDC();
 
 	CRect rcWindow, rcClient;
 	GetWindowRect(&rcWindow);
 	GetClientRect(&rcClient);
-	const int width = wSysButton * (m_tabs.size() > 1 ? 3 : 1) + m_tabs[0].r.Width() + (rcWindow.Width() - rcClient.Width()) * 2 - 3;
+	const int width = wSysButton * (m_tabs.size() > 1 ? 4 : 2) + m_tabs[0].r.Width() + (rcWindow.Width() - rcClient.Width()) * 2 - 3;
 	const CSize cz(width + (SysVersion::IsWin8orLater() ? m_pMainFrame->GetSystemMetricsDPI(SM_CXVSCROLL) : SM_CXVSCROLL),
 				   rcTabBar.Height() * 3 + (AfxGetAppSettings().bShowPlaylistSearchBar ? m_nSearchBarHeight * 2 : 0));
 	m_szMinFloat = m_szMinHorz = m_szMinVert = m_szFixedFloat = cz;
@@ -4410,12 +4450,21 @@ void CPlayerPlaylistBar::TOnMenu(bool bUnderCursor)
 	}
 	menu.AppendMenuW(MF_SEPARATOR);
 
+	menu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_ADD_SOURCE, WebDavUi::GetMenuAddSourceText());
+	menu.AppendMenuW(MF_SEPARATOR);
+
 	CMenu addPlaylistSubMenu;
 	addPlaylistSubMenu.CreatePopupMenu();
 	addPlaylistSubMenu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_ADD_PLAYLIST, ResStr(IDS_PLAYLIST_ADD_PLAYLIST));
 	addPlaylistSubMenu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_ADD_EXPLORER, ResStr(IDS_PLAYLIST_ADD_EXPLORER));
 	addPlaylistSubMenu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_ADD_WEBDAV, L"WebDAV...");
 	menu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_POPUP | MF_ENABLED, (UINT_PTR)addPlaylistSubMenu.Detach(), ResStr(IDS_PLAYLIST_ADD_NEW));
+	if (m_nCurPlayListIndex > 0 || GetCurTab().type == PL_EXPLORER) {
+		menu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_EDIT_SOURCE, WebDavUi::GetMenuEditSourceText());
+	}
+	if (GetCurTab().type == PL_EXPLORER) {
+		menu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_REFRESH_DIR, WebDavUi::GetMenuRefreshDirText());
+	}
 	menu.AppendMenuW(MF_BYPOSITION | MF_STRING | ((m_nCurPlayListIndex > 0) ? MF_ENABLED : (MF_DISABLED | MF_GRAYED))
 		, ID_PLSMENU_RENAME_PLAYLIST, ResStr(IDS_PLAYLIST_RENAME_CURRENT));
 	if (WebDav::IsWebDavTab(GetCurTab().mpcpl_fn)) {
@@ -4423,6 +4472,8 @@ void CPlayerPlaylistBar::TOnMenu(bool bUnderCursor)
 	}
 	menu.AppendMenuW(MF_BYPOSITION | MF_STRING | ((m_nCurPlayListIndex > 0) ? MF_ENABLED : (MF_DISABLED | MF_GRAYED))
 		, ID_PLSMENU_DELETE_PLAYLIST, ResStr(IDS_PLAYLIST_DELETE_CURRENT));
+	menu.AppendMenuW(MF_SEPARATOR);
+	menu.AppendMenuW(MF_BYPOSITION | MF_STRING | MF_ENABLED, ID_PLSMENU_SHOW_HISTORY, WebDavUi::GetMenuHistoryWindowText());
 
 	auto dockBarID = GetParent()->GetDlgCtrlID();
 
@@ -4573,6 +4624,50 @@ void CPlayerPlaylistBar::TOnMenu(bool bUnderCursor)
 					TParseFolder(L".\\");
 
 					bNewExplorer = true;
+				}
+				break;
+			case ID_PLSMENU_ADD_SOURCE:
+				OpenAddSourceDialog(2);
+				break;
+			case ID_PLSMENU_EDIT_SOURCE:
+				EditSourceTab(m_nCurPlayListIndex);
+				break;
+			case ID_PLSMENU_SHOW_HISTORY:
+				m_pMainFrame->PostMessageW(WM_COMMAND, ID_SHOW_HISTORY);
+				break;
+			case ID_PLSMENU_REFRESH_DIR:
+				if (GetCurTab().type == PL_EXPLORER) {
+					auto& curTab = GetCurTab();
+					CString selected_path;
+					const auto focusedElement = TGetFocusedElement();
+					POSITION pos = curPlayList.FindIndex(focusedElement);
+					if (pos) {
+						selected_path = curPlayList.GetAt(pos).m_fi.GetPath();
+					}
+					if (!curPlayList.IsEmpty()) {
+						auto path = curPlayList.GetHead().m_fi.GetPath();
+						if (LastChar(path) == L'<') {
+							path.TrimRight(L'<');
+							curPlayList.RemoveAll();
+							if (WebDav::IsHttpOrWebDavUrl(path)) {
+								WebDav::InvalidateDirCache(path);
+								TParseFolder(path);
+							} else if (::PathFileExistsW(path)) {
+								TParseFolder(path);
+							} else {
+								TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
+							}
+						} else {
+							curPlayList.RemoveAll();
+							TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
+						}
+					} else {
+						TParseFolder(WebDav::GetTabRootOrDefault(curTab.mpcpl_fn));
+					}
+					Refresh();
+					if (!SelectFileInPlaylist(selected_path)) {
+						EnsureVisible(curPlayList.GetHeadPosition());
+					}
 				}
 				break;
 			case ID_PLSMENU_ADD_WEBDAV:
@@ -4781,6 +4876,243 @@ void CPlayerPlaylistBar::TSaveAllPlaylists()
 	}
 
 	m_nCurPlayListIndex = nCurPlayListIndex;
+}
+
+void CPlayerPlaylistBar::OpenAddSourceDialog(int preferredKind)
+{
+	if (!IsWindowVisible()) {
+		m_pMainFrame->ShowControlBarInternal(this, TRUE);
+	}
+
+	WebDavUi::SourceDialogConfig srcCfg;
+	srcCfg.bEditExisting = false;
+	srcCfg.kind = static_cast<WebDavUi::SourceKind>(std::clamp(preferredKind, 0, 2));
+	srcCfg.webdav.rootUrl = L"http://192.168.1.1:5244";
+	if (!WebDavUi::ShowSourceDialog(this, srcCfg)) {
+		return;
+	}
+
+	unsigned number = 1;
+	CString mpcpl_fn;
+	tab_t tab;
+	tab.id = GetNextId();
+	tab.name = srcCfg.title;
+
+	bool bParseAfter = false;
+	CString parseTarget;
+
+	if (srcCfg.kind == WebDavUi::SourceKind::BasicPlaylist) {
+		for (;;) {
+			mpcpl_fn.Format(L"Playlist%u.mpcpl", number);
+			auto it = std::find_if(m_tabs.begin(), m_tabs.end(), [&mpcpl_fn](const tab_t& t) {
+				return t.type == PL_BASIC && t.mpcpl_fn == mpcpl_fn;
+			});
+			if (it == m_tabs.end()) {
+				break;
+			}
+			number++;
+		}
+		tab.type = PL_BASIC;
+		tab.mpcpl_fn = mpcpl_fn;
+	} else if (srcCfg.kind == WebDavUi::SourceKind::LocalFolder) {
+		for (;;) {
+			mpcpl_fn.Format(L"Explorer%u.mpcpl", number);
+			auto it = std::find_if(m_tabs.begin(), m_tabs.end(), [&mpcpl_fn](const tab_t& t) {
+				return t.type == PL_EXPLORER && t.mpcpl_fn == mpcpl_fn;
+			});
+			if (it == m_tabs.end()) {
+				break;
+			}
+			number++;
+		}
+		tab.type = PL_EXPLORER;
+		tab.mpcpl_fn = mpcpl_fn;
+		WebDav::SaveTabFolderRoot(mpcpl_fn, srcCfg.localFolderPath);
+		parseTarget = WebDav::GetTabRootOrDefault(mpcpl_fn);
+		bParseAfter = true;
+	} else {
+		for (;;) {
+			mpcpl_fn.Format(L"WebDAV%u.mpcpl", number);
+			auto it = std::find_if(m_tabs.begin(), m_tabs.end(), [&mpcpl_fn](const tab_t& t) {
+				return t.type == PL_EXPLORER && t.mpcpl_fn == mpcpl_fn;
+			});
+			if (it == m_tabs.end()) {
+				break;
+			}
+			number++;
+		}
+		srcCfg.webdav.id = WebDav::TabIdFromFilename(mpcpl_fn);
+		srcCfg.webdav.title = srcCfg.title;
+		WebDav::SaveTabAccount(srcCfg.webdav);
+
+		tab.type = PL_EXPLORER;
+		tab.mpcpl_fn = mpcpl_fn;
+		parseTarget = srcCfg.webdav.rootUrl;
+		bParseAfter = true;
+	}
+
+	m_tabs.insert(m_tabs.begin() + m_nCurPlayListIndex + 1, tab);
+	CPlaylist* pl = DNew CPlaylist;
+	m_pls.insert(m_pls.begin() + m_nCurPlayListIndex + 1, pl);
+
+	SavePlaylist();
+	m_nCurPlayListIndex++;
+	SavePlaylist();
+
+	if (bParseAfter) {
+		TParseFolder(parseTarget);
+	}
+	TSelectTab();
+	TEnsureVisible(m_nCurPlayListIndex);
+	TCalcLayout();
+	TDrawBar();
+	Refresh();
+}
+
+void CPlayerPlaylistBar::EditSourceTab(size_t tabIdx)
+{
+	if (tabIdx >= m_tabs.size()) {
+		return;
+	}
+	auto& tab = m_tabs[tabIdx];
+	if (tabIdx == 0 && tab.type == PL_BASIC) {
+		return;
+	}
+
+	WebDavUi::SourceDialogConfig srcCfg;
+	srcCfg.bEditExisting = true;
+	srcCfg.title = tab.name;
+
+	if (WebDav::IsWebDavTab(tab.mpcpl_fn)) {
+		srcCfg.kind = WebDavUi::SourceKind::WebDavHttp;
+		if (!WebDav::LoadTabAccount(tab.mpcpl_fn, srcCfg.webdav)) {
+			srcCfg.webdav.id = WebDav::TabIdFromFilename(tab.mpcpl_fn);
+			srcCfg.webdav.title = tab.name;
+			srcCfg.webdav.rootUrl = L"http://192.168.1.1:5244";
+		}
+	} else if (tab.type == PL_EXPLORER) {
+		srcCfg.kind = WebDavUi::SourceKind::LocalFolder;
+		WebDav::LoadTabFolderRoot(tab.mpcpl_fn, srcCfg.localFolderPath);
+	} else {
+		srcCfg.kind = WebDavUi::SourceKind::BasicPlaylist;
+	}
+
+	if (!WebDavUi::ShowSourceDialog(this, srcCfg)) {
+		return;
+	}
+
+	tab.name = srcCfg.title;
+	if (srcCfg.kind == WebDavUi::SourceKind::WebDavHttp) {
+		srcCfg.webdav.id = WebDav::TabIdFromFilename(tab.mpcpl_fn);
+		srcCfg.webdav.title = srcCfg.title;
+		WebDav::SaveTabAccount(srcCfg.webdav);
+		if (tabIdx == m_nCurPlayListIndex) {
+			curPlayList.RemoveAll();
+			TParseFolder(srcCfg.webdav.rootUrl);
+		} else {
+			m_pls[tabIdx]->RemoveAll();
+		}
+	} else if (srcCfg.kind == WebDavUi::SourceKind::LocalFolder) {
+		WebDav::SaveTabFolderRoot(tab.mpcpl_fn, srcCfg.localFolderPath);
+		if (tabIdx == m_nCurPlayListIndex) {
+			curPlayList.RemoveAll();
+			TParseFolder(WebDav::GetTabRootOrDefault(tab.mpcpl_fn));
+		} else {
+			m_pls[tabIdx]->RemoveAll();
+		}
+	}
+
+	if (tabIdx == m_nCurPlayListIndex) {
+		SavePlaylist();
+	}
+	TSaveSettings();
+	TCalcLayout();
+	TDrawBar();
+	Refresh();
+}
+
+void CPlayerPlaylistBar::ActivateTab(size_t tabIdx)
+{
+	if (!IsWindowVisible()) {
+		m_pMainFrame->ShowControlBarInternal(this, TRUE);
+	}
+	if (tabIdx < m_tabs.size() && tabIdx != m_nCurPlayListIndex) {
+		SavePlaylist();
+		curPlayList.m_nFocused_idx = TGetFocusedElement();
+		m_nCurPlayListIndex = tabIdx;
+		TEnsureVisible(m_nCurPlayListIndex);
+		TSelectTab();
+	}
+	SetFocus();
+}
+
+void CPlayerPlaylistBar::ShowQuickSourceMenu(CPoint ptScreen)
+{
+	CMenu menu;
+	menu.CreatePopupMenu();
+
+	menu.AppendMenuW(MF_STRING | (IsWindowVisible() ? MF_CHECKED : MF_UNCHECKED), 1, WebDavUi::GetMenuToggleSidebarText());
+	menu.AppendMenuW(MF_STRING, 2, WebDavUi::GetMenuAddSourceText());
+
+	if (!m_tabs.empty()) {
+		menu.AppendMenuW(MF_SEPARATOR);
+		for (size_t i = 0; i < m_tabs.size(); i++) {
+			UINT flags = MF_STRING | MF_ENABLED;
+			if (i == m_nCurPlayListIndex) {
+				flags |= MF_CHECKED | MFT_RADIOCHECK;
+			}
+			CStringW label = m_tabs[i].name;
+			label.Replace(L"&", L"&&");
+			menu.AppendMenuW(flags, 100 + static_cast<UINT>(i), label);
+		}
+	}
+
+	menu.AppendMenuW(MF_SEPARATOR);
+	menu.AppendMenuW(MF_STRING, 3, WebDavUi::GetMenuHistoryWindowText());
+
+	std::vector<SessionInfo> recentSessions;
+	const unsigned maxRecent = static_cast<unsigned>(std::max(0, std::min(10, static_cast<int>(AfxGetAppSettings().iRecentFilesNumber))));
+	if (maxRecent > 0) {
+		AfxGetMyApp()->m_HistoryFile.GetRecentSessions(recentSessions, maxRecent);
+	}
+	if (recentSessions.empty()) {
+		menu.AppendMenuW(MF_STRING | MF_DISABLED | MF_GRAYED, 0, WebDavUi::GetMenuEmptyHistoryText());
+	} else {
+		for (size_t i = 0; i < recentSessions.size(); i++) {
+			CStringW label = recentSessions[i].Path;
+			if (::PathIsURLW(label)) {
+				if (WebDav::IsHttpOrWebDavUrl(label)) {
+					Unescape(label);
+				}
+				EllipsisURL(label, 80);
+			} else {
+				EllipsisPath(label, 80);
+			}
+			label.Replace(L"&", L"&&");
+			menu.AppendMenuW(MF_STRING | MF_ENABLED, 1000 + static_cast<UINT>(i), label);
+		}
+	}
+
+	m_pMainFrame->SetColorMenu(menu);
+
+	const int cmd = static_cast<int>(menu.TrackPopupMenu(TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_RETURNCMD, ptScreen.x, ptScreen.y, this));
+	if (cmd == 1) {
+		m_pMainFrame->PostMessageW(WM_COMMAND, ID_VIEW_PLAYLIST);
+	} else if (cmd == 2) {
+		OpenAddSourceDialog(2);
+	} else if (cmd == 3) {
+		m_pMainFrame->PostMessageW(WM_COMMAND, ID_SHOW_HISTORY);
+	} else if (cmd >= 100 && cmd < 100 + static_cast<int>(m_tabs.size())) {
+		ActivateTab(static_cast<size_t>(cmd - 100));
+	} else if (cmd >= 1000 && cmd < 1000 + static_cast<int>(recentSessions.size())) {
+		const CStringW& path = recentSessions[static_cast<size_t>(cmd - 1000)].Path;
+		if (!path.IsEmpty()) {
+			if (!SelectFileInPlaylist(path)) {
+				Open(path);
+			}
+			m_pMainFrame->OpenCurPlaylistItem();
+		}
+	}
 }
 
 void CPlayerPlaylistBar::TSelectTab()
