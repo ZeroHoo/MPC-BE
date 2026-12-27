@@ -2,16 +2,13 @@ name: Build MPC-BE
 
 on:
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Custom release tag name (optional)'
+        required: false
+        default: ''
+        type: string
   push:
-    paths-ignore:
-      - .github/workflows/main.yml
-      - '**.txt'
-      - '**.md'
-      - '**.cmd'
-      - '**.bat'
-      - '**.manifest.conf'
-      - '**.manifest.template'
-      - include/Version.h
   pull_request:
     paths-ignore:
       - .github/workflows/main.yml
@@ -28,6 +25,8 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 60
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -56,30 +55,105 @@ jobs:
           .\\build.bat Build Packages NoWait
         shell: pwsh
 
+      - name: Prepare release and artifact files
+        id: prepare
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $unpackedX64 = '_bin/unpacked/x64'
+          $unpackedX86 = '_bin/unpacked/x86'
+          $releaseDir = '_bin/release'
+
+          foreach ($dir in @($unpackedX64, $unpackedX86, $releaseDir)) {
+            if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+            New-Item -ItemType Directory -Path $dir | Out-Null
+          }
+
+          $baseNames = @{}
+
+          foreach ($arch in @('x64', 'x86')) {
+            $unpackedDir = "_bin/unpacked/$arch"
+            $archive7z = Get-ChildItem -Path '_bin/Packages' -Recurse -Filter "MPC-BE*.$arch.7z" | Select-Object -First 1
+            if ($archive7z) {
+              $baseName = [System.IO.Path]::GetFileNameWithoutExtension($archive7z.Name)
+              $baseNames[$arch] = $baseName
+              7z x $archive7z.FullName "-o$unpackedDir" -y | Out-Host
+              if ($LASTEXITCODE -ne 0) { throw "Failed to extract $($archive7z.FullName)" }
+              7z a -tzip "$releaseDir/$baseName.zip" ".\$unpackedDir\*" -mx9 | Out-Host
+              if ($LASTEXITCODE -ne 0) { throw "Failed to create $releaseDir/$baseName.zip" }
+            }
+
+            $installerExe = Get-ChildItem -Path '_bin' -File -Filter "MPC-BE*.$arch.exe" | Select-Object -First 1
+            $installerDestName = if ($baseNames.ContainsKey($arch)) { "$($baseNames[$arch])-installer.exe" } else { $null }
+            if ($installerExe) {
+              if (-not $installerDestName) { $installerDestName = "$([System.IO.Path]::GetFileNameWithoutExtension($installerExe.Name))-installer.exe" }
+              Copy-Item -Path $installerExe.FullName -Destination "$releaseDir/$installerDestName" -Force
+            } else {
+              $installerZip = Get-ChildItem -Path '_bin/Packages' -Recurse -Filter "MPC-BE*.$arch-installer.zip" | Select-Object -First 1
+              if ($installerZip) {
+                $tmpInst = "_bin/tmp_inst_$arch"
+                if (Test-Path $tmpInst) { Remove-Item -Recurse -Force $tmpInst }
+                New-Item -ItemType Directory -Path $tmpInst | Out-Null
+                7z x $installerZip.FullName "-o$tmpInst" -y | Out-Host
+                if ($LASTEXITCODE -ne 0) { throw "Failed to extract $($installerZip.FullName)" }
+                $extractedExe = Get-ChildItem -Path $tmpInst -Recurse -Filter '*.exe' | Select-Object -First 1
+                if ($extractedExe) {
+                  if (-not $installerDestName) { $installerDestName = "$([System.IO.Path]::GetFileNameWithoutExtension($installerZip.Name)).exe" }
+                  Copy-Item -Path $extractedExe.FullName -Destination "$releaseDir/$installerDestName" -Force
+                }
+                Remove-Item -Recurse -Force $tmpInst
+              }
+            }
+          }
+
+          $inputTag = '${{ inputs.tag_name }}'.Trim()
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and $inputTag) {
+            $tagName = $inputTag
+          } elseif ('${{ github.ref_type }}' -eq 'tag') {
+            $tagName = '${{ github.ref_name }}'
+          } elseif ($baseNames.ContainsKey('x64')) {
+            $tagName = $baseNames['x64'] -replace '^MPC-BE\.', 'v' -replace '\.x64$', ''
+          } else {
+            $shortSha = '${{ github.sha }}'.Substring(0, 7)
+            $tagName = "build-${{ github.run_number }}-$shortSha"
+          }
+
+          "tag_name=$tagName" >> $env:GITHUB_OUTPUT
+          "release_name=MPC-BE $tagName" >> $env:GITHUB_OUTPUT
+          Write-Host "Prepared release tag: $tagName"
+          Get-ChildItem -Path $releaseDir | Select-Object Name, Length | Format-Table -AutoSize
+
       - name: Upload Installer x64
         uses: actions/upload-artifact@v7
         with:
-          name: "Installer x64" 
-          path: _bin/Packages/**/MPC-BE*.x64-installer.zip
-          compression-level: 0
+          name: "Installer x64"
+          path: _bin/release/*x64-installer.exe
 
       - name: Upload Zip x64
         uses: actions/upload-artifact@v7
         with:
-          name: "Zip x64" 
-          path: _bin/Packages/**/MPC-BE*.x64.7z
-          compression-level: 0
+          name: "Zip x64"
+          path: _bin/unpacked/x64
 
       - name: Upload Installer x86
         uses: actions/upload-artifact@v7
         with:
-          name: "Installer x86" 
-          path: _bin/Packages/**/MPC-BE*.x86-installer.zip
-          compression-level: 0
+          name: "Installer x86"
+          path: _bin/release/*x86-installer.exe
 
       - name: Upload Zip x86
         uses: actions/upload-artifact@v7
         with:
-          name: "Zip x86" 
-          path: _bin/Packages/**/MPC-BE*.x86.7z
-          compression-level: 0
+          name: "Zip x86"
+          path: _bin/unpacked/x86
+
+      - name: Create Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prepare.outputs.tag_name }}
+          name: ${{ steps.prepare.outputs.release_name }}
+          files: _bin/release/*
+          generate_release_notes: true
+          make_latest: true
