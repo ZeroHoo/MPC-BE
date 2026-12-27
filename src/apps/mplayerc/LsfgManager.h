@@ -1,4 +1,4 @@
-﻿/*
+/*
  * (C) 2026 see Authors.txt
  *
  * This file is part of MPC-BE.
@@ -27,6 +27,7 @@ namespace Lsfg {
 	constexpr UINT ID_LSFG_CMD_FIRST        = 4750;
 	constexpr UINT ID_LSFG_TOGGLE_ENABLE    = 4750;
 	constexpr UINT ID_LSFG_TOGGLE_DRAWFPS   = 4751;
+	constexpr UINT ID_LSFG_TOGGLE_FSONLY    = 4752;
 
 	// Frame Generation submenu
 	constexpr UINT ID_LSFG_FG_TARGET_60     = 4755;
@@ -50,8 +51,6 @@ namespace Lsfg {
 	constexpr UINT ID_LSFG_SR_NIS           = 4774;
 	constexpr UINT ID_LSFG_SR_SGSR          = 4775;
 	constexpr UINT ID_LSFG_SR_CAS           = 4776;
-	constexpr UINT ID_LSFG_SR_FIT_1TO1      = 4777;
-	constexpr UINT ID_LSFG_SR_FIT_SCREEN    = 4778;
 	constexpr UINT ID_LSFG_SR_MORE_DLG      = 4779;
 
 	constexpr UINT ID_LSFG_CMD_LAST         = 4795;
@@ -65,15 +64,15 @@ namespace Lsfg {
 
 	// Returns e.g. L"LSFG4 60fps" or L"LSFG4 x2 | Anime4K" (empty when disabled)
 	CStringW GetActiveBadgeText();
-	// Returns root menu caption e.g. L"小黄鸭 (LSFG) [LSFG4 60fps]"
+	// Returns root menu caption e.g. L"LSFG [LSFG4 60fps]"
 	CStringW GetMenuRootTitle();
 	// Returns multi-line status description for toolbar GPU tooltip
 	CStringW GetDetailedTooltipText();
 
 	// Builds the popup menu tree:
-	//   - 启用小黄鸭 / 显示实时帧率
-	//   - 补帧设置 ▸
-	//   - 超分设置 ▸
+	//   - Enable LSFG / Fullscreen only / Draw FPS
+	//   - Frame Generation submenu
+	//   - Upscaling submenu
 	void BuildPopupMenu(CMenu& menu);
 
 	// Handles ID_LSFG_CMD_FIRST..ID_LSFG_CMD_LAST; returns OSD message if non-empty
@@ -82,5 +81,5 @@ namespace Lsfg {
 
 	// Playback / window lifecycle synchronization
 	void SuspendTemporary();
-	void SyncPlaybackState(HWND hMainWnd, HWND hVideoViewWnd, bool bPlayingVideo, bool bFullScreen, bool bForceRestart = false);
+	void SyncPlaybackState(HWND hMainWnd, HWND hVideoViewWnd, const RECT* pVideoScreenRect, bool bPlayingVideo, bool bFullScreen, bool bForceRestart = false);
 }

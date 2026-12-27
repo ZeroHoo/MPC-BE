@@ -1,4 +1,4 @@
-﻿/*
+/*
  * (C) 2026 see Authors.txt
  *
  * This file is part of MPC-BE.
@@ -87,6 +87,7 @@ namespace {
 
 	struct LsfgConfig {
 		bool  bEnabled        = false;
+		bool  bFullscreenOnly = true;  // true=activate only in fullscreen (recommended)
 		int   fgType          = 1;     // 0=Off, 1=LSFG4, 2=LSFG3
 		int   fgMode          = 1;     // 0=FIXED (Multiplier), 1=ADAPTIVE (Target FPS)
 		int   fgTargetPreset  = 60;    // 0 = follow monitor DWM refresh rate
@@ -98,7 +99,6 @@ namespace {
 		int   captureApi      = -1;    // -1=Auto, 0=WGC (26100+), 1=DXGI
 
 		int   srType          = 0;     // 0=Off, 1=LS1, 2=FSR, 3=NIS, 4=SGSR, 5=BicubicCAS, 6=Anime4K
-		bool  srFitScreen     = false; // false=1:1 windowed, true=aspect-ratio fit monitor
 		int   srSharpness     = 5;     // 1..10
 		bool  ls1Perf         = false;
 		bool  fsrOptimized    = true;
@@ -169,7 +169,7 @@ namespace {
 		case 4:  return L"SGSR";
 		case 5:  return L"CAS";
 		case 6:  return L"Anime4K";
-		default: return L"关";
+		default: return L"\u5173";
 		}
 	}
 
@@ -179,8 +179,9 @@ namespace {
 			return;
 		}
 		CProfile& p = AfxGetProfile();
-		p.WriteBool(kProfileSection, L"Enabled",       g_cfg.bEnabled);
-		p.WriteInt (kProfileSection, L"FgType",        g_cfg.fgType);
+		p.WriteBool(kProfileSection, L"Enabled",        g_cfg.bEnabled);
+		p.WriteBool(kProfileSection, L"FullscreenOnly", g_cfg.bFullscreenOnly);
+		p.WriteInt (kProfileSection, L"FgType",         g_cfg.fgType);
 		p.WriteInt (kProfileSection, L"FgMode",        g_cfg.fgMode);
 		p.WriteInt (kProfileSection, L"FgTarget",      g_cfg.fgTargetPreset);
 		p.WriteInt (kProfileSection, L"FgMultiplier",  g_cfg.fgMultiplier);
@@ -191,7 +192,6 @@ namespace {
 		p.WriteInt (kProfileSection, L"CaptureApi",    g_cfg.captureApi);
 
 		p.WriteInt (kProfileSection, L"SrType",        g_cfg.srType);
-		p.WriteBool(kProfileSection, L"SrFitScreen",   g_cfg.srFitScreen);
 		p.WriteInt (kProfileSection, L"SrSharpness",   g_cfg.srSharpness);
 		p.WriteBool(kProfileSection, L"Ls1Perf",       g_cfg.ls1Perf);
 		p.WriteBool(kProfileSection, L"FsrOptimized",  g_cfg.fsrOptimized);
@@ -223,7 +223,7 @@ namespace {
 	{
 		outFailReason.Empty();
 #ifndef _WIN64
-		outFailReason = L"小黄鸭仅支持 64 位 (x64) 版本";
+		outFailReason = L"\u5C0F\u9EC4\u9E2D\u4EC5\u652F\u6301 64 \u4F4D (x64) \u7248\u672C";
 		return false;
 #else
 		if (g_dll.hModule && g_dll.initialized) {
@@ -232,13 +232,13 @@ namespace {
 
 		const CStringW dllPath = Lsfg::GetDllPath();
 		if (!::PathFileExistsW(dllPath)) {
-			outFailReason = L"未检测到 LSFG\\Lossless.dll";
+			outFailReason = L"\u672A\u68C0\u6D4B\u5230 LSFG\\Lossless.dll";
 			return false;
 		}
 
 		HMODULE hMod = ::LoadLibraryExW(dllPath, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
 		if (!hMod) {
-			outFailReason.Format(L"加载 LSFG\\Lossless.dll 失败 (错误码 %lu)", ::GetLastError());
+			outFailReason.Format(L"\u52A0\u8F7D LSFG\\Lossless.dll \u5931\u8D25 (\u9519\u8BEF\u7801 %lu)", ::GetLastError());
 			return false;
 		}
 
@@ -251,19 +251,19 @@ namespace {
 
 		if (!pfnInit || !pfnUnInit || !pfnActivate || !pfnApply || !pfnWinBuild) {
 			::FreeLibrary(hMod);
-			outFailReason = L"Lossless.dll 版本不兼容（缺少导出函数）";
+			outFailReason = L"Lossless.dll \u7248\u672C\u4E0D\u517C\u5BB9\uFF08\u7F3A\u5C11\u5BFC\u51FA\u51FD\u6570\uFF09";
 			return false;
 		}
 
 		if (!pfnWinBuild(19041)) {
 			::FreeLibrary(hMod);
-			outFailReason = L"系统版本过低（需要 Windows 10 2004 / Build 19041+）";
+			outFailReason = L"\u7CFB\u7EDF\u7248\u672C\u8FC7\u4F4E\uFF08\u9700\u8981 Windows 10 2004 / Build 19041+\uFF09";
 			return false;
 		}
 
 		if (!pfnInit(&OnLsStatusCallback)) {
 			::FreeLibrary(hMod);
-			outFailReason = L"Lossless.dll 初始化失败";
+			outFailReason = L"Lossless.dll \u521D\u59CB\u5316\u5931\u8D25";
 			return false;
 		}
 
@@ -285,9 +285,10 @@ namespace {
 			return;
 		}
 
-		const bool bAutoScale = geom.bFullScreen || g_cfg.srFitScreen;
-		const int scalingMode = bAutoScale ? 0 : 1; // 0=Auto, 1=Custom
-		const int scalingFitMode = 0;               // 0=AspectRatio
+		// Lossless.dll always renders into a fullscreen monitor overlay;
+		// always use Auto + AspectRatio so output fills the screen cleanly.
+		const int scalingMode = 0;    // 0=Auto
+		const int scalingFitMode = 0; // 0=AspectRatio
 		const float scaleFactor = 1.0f;
 
 		int scalingSubtype = 0;
@@ -503,7 +504,6 @@ namespace {
 	constexpr WORD IDC_LF_DRAWFPS   = 5009;
 
 	constexpr WORD IDC_LS_TYPE      = 5101;
-	constexpr WORD IDC_LS_FIT       = 5102;
 	constexpr WORD IDC_LS_SHARP     = 5103;
 	constexpr WORD IDC_LS_A4K       = 5104;
 	constexpr WORD IDC_LS_LS1PERF   = 5105;
@@ -517,15 +517,15 @@ namespace {
 			::SetWindowLongPtrW(hDlg, DWLP_USER, reinterpret_cast<LONG_PTR>(cfg));
 
 			HWND hAlgo = ::GetDlgItem(hDlg, IDC_LF_ALGO);
-			::SendMessageW(hAlgo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"LSFG4 (推荐)"));
+			::SendMessageW(hAlgo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"LSFG4 (\u63A8\u8350)"));
 			::SendMessageW(hAlgo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"LSFG3"));
-			::SendMessageW(hAlgo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"关闭补帧"));
+			::SendMessageW(hAlgo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"\u5173\u95ED\u8865\u5E27"));
 			const int algoIdx = (cfg->fgType == 1) ? 0 : (cfg->fgType == 2 ? 1 : 2);
 			::SendMessageW(hAlgo, CB_SETCURSEL, algoIdx, 0);
 
 			HWND hMode = ::GetDlgItem(hDlg, IDC_LF_MODE);
-			::SendMessageW(hMode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"固定目标帧率 (Adaptive)"));
-			::SendMessageW(hMode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"固定倍数 (Fixed xN)"));
+			::SendMessageW(hMode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"\u56FA\u5B9A\u76EE\u6807\u5E27\u7387 (Adaptive)"));
+			::SendMessageW(hMode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"\u56FA\u5B9A\u500D\u6570 (Fixed xN)"));
 			::SendMessageW(hMode, CB_SETCURSEL, (cfg->fgMode == 1) ? 0 : 1, 0);
 
 			::SetDlgItemInt(hDlg, IDC_LF_TARGET, static_cast<UINT>(std::max(0, cfg->fgTargetPreset)), FALSE);
@@ -533,7 +533,7 @@ namespace {
 			::SetDlgItemInt(hDlg, IDC_LF_FLOW,   static_cast<UINT>(std::clamp(cfg->fgFlowScale, 25, 100)), FALSE);
 
 			HWND hApi = ::GetDlgItem(hDlg, IDC_LF_CAPAPI);
-			::SendMessageW(hApi, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"自动 (Win11 24H2 WGC / 其余 DXGI)"));
+			::SendMessageW(hApi, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"\u81EA\u52A8 (Win11 24H2 WGC / \u5176\u4F59 DXGI)"));
 			::SendMessageW(hApi, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"WGC (Windows Graphics Capture)"));
 			::SendMessageW(hApi, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"DXGI Desktop Duplication"));
 			::SendMessageW(hApi, CB_SETCURSEL, (cfg->captureApi == 0) ? 1 : (cfg->captureApi == 1 ? 2 : 0), 0);
@@ -600,7 +600,7 @@ namespace {
 			::SetWindowLongPtrW(hDlg, DWLP_USER, reinterpret_cast<LONG_PTR>(cfg));
 
 			HWND hType = ::GetDlgItem(hDlg, IDC_LS_TYPE);
-			::SendMessageW(hType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"关闭 (由 MPC-BE 渲染器缩放)"));
+			::SendMessageW(hType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"\u5173\u95ED (\u7531 MPC-BE \u6E32\u67D3\u5668\u7F29\u653E)"));
 			::SendMessageW(hType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"LS1"));
 			::SendMessageW(hType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"AMD FSR"));
 			::SendMessageW(hType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"NVIDIA NIS"));
@@ -608,11 +608,6 @@ namespace {
 			::SendMessageW(hType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Bicubic CAS"));
 			::SendMessageW(hType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Anime4K"));
 			::SendMessageW(hType, CB_SETCURSEL, std::clamp(cfg->srType, 0, 6), 0);
-
-			HWND hFit = ::GetDlgItem(hDlg, IDC_LS_FIT);
-			::SendMessageW(hFit, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"保持播放器窗口原尺寸 (1:1)"));
-			::SendMessageW(hFit, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"等比放大铺满显示器屏幕"));
-			::SendMessageW(hFit, CB_SETCURSEL, cfg->srFitScreen ? 1 : 0, 0);
 
 			::SetDlgItemInt(hDlg, IDC_LS_SHARP, static_cast<UINT>(std::clamp(cfg->srSharpness, 1, 10)), FALSE);
 
@@ -647,7 +642,6 @@ namespace {
 			auto* cfg = reinterpret_cast<LsfgConfig*>(::GetWindowLongPtrW(hDlg, DWLP_USER));
 			if (LOWORD(wParam) == IDOK && cfg) {
 				cfg->srType       = std::clamp(static_cast<int>(::SendDlgItemMessageW(hDlg, IDC_LS_TYPE, CB_GETCURSEL, 0, 0)), 0, 6);
-				cfg->srFitScreen  = (::SendDlgItemMessageW(hDlg, IDC_LS_FIT, CB_GETCURSEL, 0, 0) == 1);
 				cfg->srSharpness  = std::clamp(GetDlgIntText(hDlg, IDC_LS_SHARP, cfg->srSharpness), 1, 10);
 				cfg->anime4kSize  = std::clamp(static_cast<int>(::SendDlgItemMessageW(hDlg, IDC_LS_A4K, CB_GETCURSEL, 0, 0)), 0, 4);
 				cfg->ls1Perf      = (::IsDlgButtonChecked(hDlg, IDC_LS_LS1PERF) == BST_CHECKED);
@@ -668,32 +662,32 @@ namespace {
 	bool ShowFrameGenDialog(CWnd* pParent, LsfgConfig& cfg)
 	{
 		DlgTemplateBuilder b;
-		b.Begin(265, 168, L"小黄鸭 - 补帧设置 (LSFG)");
+		b.Begin(265, 168, L"\u5C0F\u9EC4\u9E2D - \u8865\u5E27\u8BBE\u7F6E (LSFG)");
 
-		b.AddLabel(10, 14, 72, 10, L"补帧算法:");
+		b.AddLabel(10, 14, 72, 10, L"\u8865\u5E27\u7B97\u6CD5:");
 		b.AddCombo(IDC_LF_ALGO, 86, 11, 168, 80);
 
-		b.AddLabel(10, 34, 72, 10, L"补帧模式:");
+		b.AddLabel(10, 34, 72, 10, L"\u8865\u5E27\u6A21\u5F0F:");
 		b.AddCombo(IDC_LF_MODE, 86, 31, 168, 60);
 
-		b.AddLabel(10, 54, 72, 10, L"目标帧率 (0=屏幕):");
+		b.AddLabel(10, 54, 72, 10, L"\u76EE\u6807\u5E27\u7387 (0=\u5C4F\u5E55):");
 		b.AddEdit(IDC_LF_TARGET, 86, 51, 56, 14, ES_NUMBER);
 
-		b.AddLabel(154, 54, 46, 10, L"倍数 (2-20):");
+		b.AddLabel(154, 54, 46, 10, L"\u500D\u6570 (2-20):");
 		b.AddEdit(IDC_LF_MULT, 204, 51, 50, 14, ES_NUMBER);
 
-		b.AddLabel(10, 74, 72, 10, L"光流比例 (25-100%):");
+		b.AddLabel(10, 74, 72, 10, L"\u5149\u6D41\u6BD4\u4F8B (25-100%):");
 		b.AddEdit(IDC_LF_FLOW, 86, 71, 56, 14, ES_NUMBER);
 
-		b.AddLabel(10, 94, 72, 10, L"捕获 API:");
+		b.AddLabel(10, 94, 72, 10, L"\u6355\u83B7 API:");
 		b.AddCombo(IDC_LF_CAPAPI, 86, 91, 168, 70);
 
-		b.AddCheck(IDC_LF_PERF,    12, 114, 115, 12, L"性能模式 (Performance)");
-		b.AddCheck(IDC_LF_HDR,     138, 114, 115, 12, L"HDR 支持");
-		b.AddCheck(IDC_LF_DRAWFPS, 12, 130, 160, 12, L"左上角显示实时帧率 (Draw FPS)");
+		b.AddCheck(IDC_LF_PERF,    12, 114, 115, 12, L"\u6027\u80FD\u6A21\u5F0F (Performance)");
+		b.AddCheck(IDC_LF_HDR,     138, 114, 115, 12, L"HDR \u652F\u6301");
+		b.AddCheck(IDC_LF_DRAWFPS, 12, 130, 160, 12, L"\u5DE6\u4E0A\u89D2\u663E\u793A\u5B9E\u65F6\u5E27\u7387 (Draw FPS)");
 
-		b.AddButton(IDOK, 146, 146, 52, 15, L"确定", BS_DEFPUSHBUTTON);
-		b.AddButton(IDCANCEL, 202, 146, 52, 15, L"取消");
+		b.AddButton(IDOK, 146, 146, 52, 15, L"\u786E\u5B9A", BS_DEFPUSHBUTTON);
+		b.AddButton(IDCANCEL, 202, 146, 52, 15, L"\u53D6\u6D88");
 
 		const HWND hParent = pParent ? pParent->GetSafeHwnd() : (AfxGetMainWnd() ? AfxGetMainWnd()->GetSafeHwnd() : nullptr);
 		return ::DialogBoxIndirectParamW(AfxGetInstanceHandle(), b.Finalize(), hParent, FgDlgProc, reinterpret_cast<LPARAM>(&cfg)) == IDOK;
@@ -702,27 +696,24 @@ namespace {
 	bool ShowUpscaleDialog(CWnd* pParent, LsfgConfig& cfg)
 	{
 		DlgTemplateBuilder b;
-		b.Begin(265, 136, L"小黄鸭 - 超分设置");
+		b.Begin(265, 118, L"\u5C0F\u9EC4\u9E2D - \u8D85\u5206\u8BBE\u7F6E");
 
-		b.AddLabel(10, 14, 72, 10, L"超分算法:");
+		b.AddLabel(10, 14, 72, 10, L"\u8D85\u5206\u7B97\u6CD5:");
 		b.AddCombo(IDC_LS_TYPE, 86, 11, 168, 110);
 
-		b.AddLabel(10, 34, 72, 10, L"窗口输出尺寸:");
-		b.AddCombo(IDC_LS_FIT, 86, 31, 168, 60);
+		b.AddLabel(10, 34, 72, 10, L"\u9510\u5EA6 (1-10):");
+		b.AddEdit(IDC_LS_SHARP, 86, 31, 56, 14, ES_NUMBER);
 
-		b.AddLabel(10, 54, 72, 10, L"锐度 (1-10):");
-		b.AddEdit(IDC_LS_SHARP, 86, 51, 56, 14, ES_NUMBER);
+		b.AddLabel(152, 34, 48, 10, L"Anime4K \u6863\u4F4D:");
+		b.AddCombo(IDC_LS_A4K, 204, 31, 50, 80);
 
-		b.AddLabel(152, 54, 48, 10, L"Anime4K 档位:");
-		b.AddCombo(IDC_LS_A4K, 204, 51, 50, 80);
+		b.AddCheck(IDC_LS_LS1PERF, 12, 56, 110, 12, L"LS1 \u6027\u80FD\u6A21\u5F0F");
+		b.AddCheck(IDC_LS_FSROPT,  132, 56, 120, 12, L"FSR \u4F18\u5316\u7248 (Optimized)");
 
-		b.AddCheck(IDC_LS_LS1PERF, 12, 76, 110, 12, L"LS1 性能模式");
-		b.AddCheck(IDC_LS_FSROPT,  132, 76, 120, 12, L"FSR 优化版 (Optimized)");
+		b.AddLabel(10, 76, 244, 12, L"\u9ED8\u8BA4\u5173\u95ED\u8D85\u5206\uFF0C\u753B\u9762\u7F29\u653E\u7531 MPC-BE \u6E32\u67D3\u5668\u8D1F\u8D23\u3002");
 
-		b.AddLabel(10, 96, 244, 12, L"默认关闭超分，画面缩放由 MPC-BE 渲染器负责。");
-
-		b.AddButton(IDOK, 146, 114, 52, 15, L"确定", BS_DEFPUSHBUTTON);
-		b.AddButton(IDCANCEL, 202, 114, 52, 15, L"取消");
+		b.AddButton(IDOK, 146, 96, 52, 15, L"\u786E\u5B9A", BS_DEFPUSHBUTTON);
+		b.AddButton(IDCANCEL, 202, 96, 52, 15, L"\u53D6\u6D88");
 
 		const HWND hParent = pParent ? pParent->GetSafeHwnd() : (AfxGetMainWnd() ? AfxGetMainWnd()->GetSafeHwnd() : nullptr);
 		return ::DialogBoxIndirectParamW(AfxGetInstanceHandle(), b.Finalize(), hParent, SrDlgProc, reinterpret_cast<LPARAM>(&cfg)) == IDOK;
@@ -731,7 +722,7 @@ namespace {
 	CStringW FormatBadgeLocked(bool bIncludeDisabled)
 	{
 		if (!g_cfg.bEnabled) {
-			return bIncludeDisabled ? L"已关闭" : L"";
+			return bIncludeDisabled ? L"\u5DF2\u5173\u95ED" : L"";
 		}
 
 		CStringW fgPart;
@@ -739,7 +730,7 @@ namespace {
 			const LPCWSTR algo = (g_cfg.fgType == 1) ? L"LSFG4" : L"LSFG3";
 			if (g_cfg.fgMode == 1) {
 				if (g_cfg.fgTargetPreset <= 0) {
-					fgPart.Format(L"%s 屏幕Hz", algo);
+					fgPart.Format(L"%s \u5C4F\u5E55Hz", algo);
 				} else {
 					fgPart.Format(L"%s %dfps", algo, g_cfg.fgTargetPreset);
 				}
@@ -762,7 +753,7 @@ namespace {
 		if (!srPart.IsEmpty()) {
 			return srPart;
 		}
-		return L"已关闭";
+		return L"\u5DF2\u5173\u95ED";
 	}
 } // namespace
 
@@ -784,8 +775,9 @@ namespace Lsfg {
 			return;
 		}
 		CProfile& p = AfxGetProfile();
-		p.ReadBool(kProfileSection, L"Enabled",       g_cfg.bEnabled);
-		p.ReadInt (kProfileSection, L"FgType",        g_cfg.fgType, 0, 2);
+		p.ReadBool(kProfileSection, L"Enabled",        g_cfg.bEnabled);
+		p.ReadBool(kProfileSection, L"FullscreenOnly", g_cfg.bFullscreenOnly);
+		p.ReadInt (kProfileSection, L"FgType",         g_cfg.fgType, 0, 2);
 		p.ReadInt (kProfileSection, L"FgMode",        g_cfg.fgMode, 0, 1);
 		p.ReadInt (kProfileSection, L"FgTarget",      g_cfg.fgTargetPreset, 0, 1000);
 		p.ReadInt (kProfileSection, L"FgMultiplier",  g_cfg.fgMultiplier, 2, 20);
@@ -796,7 +788,6 @@ namespace Lsfg {
 		p.ReadInt (kProfileSection, L"CaptureApi",    g_cfg.captureApi, -1, 1);
 
 		p.ReadInt (kProfileSection, L"SrType",        g_cfg.srType, 0, 6);
-		p.ReadBool(kProfileSection, L"SrFitScreen",   g_cfg.srFitScreen);
 		p.ReadInt (kProfileSection, L"SrSharpness",   g_cfg.srSharpness, 1, 10);
 		p.ReadBool(kProfileSection, L"Ls1Perf",       g_cfg.ls1Perf);
 		p.ReadBool(kProfileSection, L"FsrOptimized",  g_cfg.fsrOptimized);
@@ -832,26 +823,33 @@ namespace Lsfg {
 	CStringW GetActiveBadgeText()
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
-		return FormatBadgeLocked(false);
+		const CStringW badge = FormatBadgeLocked(false);
+		if (badge.IsEmpty()) {
+			return {};
+		}
+		if (g_cfg.bFullscreenOnly && !IsLiveActive()) {
+			return badge + L" \u5F85\u547D";
+		}
+		return badge;
 	}
 
 	CStringW GetMenuRootTitle()
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
-		return L"小黄鸭 (LSFG) [" + FormatBadgeLocked(true) + L"]";
+		return L"\u5C0F\u9EC4\u9E2D (LSFG) [" + FormatBadgeLocked(true) + L"]";
 	}
 
 	CStringW GetDetailedTooltipText()
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
 		if (!g_cfg.bEnabled) {
-			return L"Lossless Scaling: 已关闭";
+			return L"Lossless Scaling: \u5DF2\u5173\u95ED";
 		}
 
 		CStringW text;
-		text.Format(L"Lossless Scaling (%s): %s | 超分: %s | 光流 %d%%",
-			IsLiveActive() ? L"运行中" : L"待命",
-			g_cfg.fgType == 0 ? L"补帧关" : FormatBadgeLocked(true).GetString(),
+		text.Format(L"Lossless Scaling (%s): %s | \u8D85\u5206: %s | \u5149\u6D41 %d%%",
+			IsLiveActive() ? L"\u8FD0\u884C\u4E2D" : L"\u5F85\u547D",
+			g_cfg.fgType == 0 ? L"\u8865\u5E27\u5173" : FormatBadgeLocked(true).GetString(),
 			GetSrName(g_cfg.srType).GetString(),
 			g_cfg.fgFlowScale);
 		return text;
@@ -872,31 +870,32 @@ namespace Lsfg {
 
 		std::lock_guard<std::mutex> lock(g_mutex);
 
-		menu.AppendMenuW(MF_STRING | (g_cfg.bEnabled ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_TOGGLE_ENABLE, L"启用小黄鸭");
-		menu.AppendMenuW(MF_STRING | (g_cfg.drawFps ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_TOGGLE_DRAWFPS, L"显示实时帧率 (Draw FPS)");
+		menu.AppendMenuW(MF_STRING | (g_cfg.bEnabled ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_TOGGLE_ENABLE, L"\u542F\u7528\u5C0F\u9EC4\u9E2D");
+		menu.AppendMenuW(MF_STRING | (g_cfg.bFullscreenOnly ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_TOGGLE_FSONLY, L"\u4EC5\u5168\u5C4F\u64AD\u653E\u65F6\u6FC0\u6D3B (\u63A8\u8350)");
+		menu.AppendMenuW(MF_STRING | (g_cfg.drawFps ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_TOGGLE_DRAWFPS, L"\u663E\u793A\u5B9E\u65F6\u5E27\u7387 (Draw FPS)");
 		menu.AppendMenuW(MF_SEPARATOR);
 
 		// Frame Generation submenu
 		const bool bFgOn = (g_cfg.fgType != 0);
 		const bool bAdaptive = (g_cfg.fgMode == 1);
-		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && bAdaptive && g_cfg.fgTargetPreset == 60  ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_TARGET_60,  L"固定 60 FPS");
-		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && bAdaptive && g_cfg.fgTargetPreset == 120 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_TARGET_120, L"固定 120 FPS");
-		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && bAdaptive && g_cfg.fgTargetPreset == 0   ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_TARGET_MON, L"固定 显示器刷新率");
-		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && !bAdaptive && g_cfg.fgMultiplier == 2 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_MULT_2X, L"倍数 x2");
-		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && !bAdaptive && g_cfg.fgMultiplier == 3 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_MULT_3X, L"倍数 x3");
-		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && !bAdaptive && g_cfg.fgMultiplier == 4 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_MULT_4X, L"倍数 x4");
-		fgSubMenu.AppendMenuW(MF_STRING | (!bFgOn ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_OFF, L"关闭补帧 (仅超分)");
+		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && bAdaptive && g_cfg.fgTargetPreset == 60  ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_TARGET_60,  L"\u56FA\u5B9A 60 FPS");
+		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && bAdaptive && g_cfg.fgTargetPreset == 120 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_TARGET_120, L"\u56FA\u5B9A 120 FPS");
+		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && bAdaptive && g_cfg.fgTargetPreset == 0   ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_TARGET_MON, L"\u56FA\u5B9A \u663E\u793A\u5668\u5237\u65B0\u7387");
+		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && !bAdaptive && g_cfg.fgMultiplier == 2 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_MULT_2X, L"\u500D\u6570 x2");
+		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && !bAdaptive && g_cfg.fgMultiplier == 3 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_MULT_3X, L"\u500D\u6570 x3");
+		fgSubMenu.AppendMenuW(MF_STRING | (bFgOn && !bAdaptive && g_cfg.fgMultiplier == 4 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_MULT_4X, L"\u500D\u6570 x4");
+		fgSubMenu.AppendMenuW(MF_STRING | (!bFgOn ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_OFF, L"\u5173\u95ED\u8865\u5E27 (\u4EC5\u8D85\u5206)");
 		fgSubMenu.AppendMenuW(MF_SEPARATOR);
-		fgSubMenu.AppendMenuW(MF_STRING | (g_cfg.fgType == 1 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_ALGO_LSFG4, L"算法: LSFG4");
-		fgSubMenu.AppendMenuW(MF_STRING | (g_cfg.fgType == 2 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_ALGO_LSFG3, L"算法: LSFG3");
+		fgSubMenu.AppendMenuW(MF_STRING | (g_cfg.fgType == 1 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_ALGO_LSFG4, L"\u7B97\u6CD5: LSFG4");
+		fgSubMenu.AppendMenuW(MF_STRING | (g_cfg.fgType == 2 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_FG_ALGO_LSFG3, L"\u7B97\u6CD5: LSFG3");
 		fgSubMenu.AppendMenuW(MF_SEPARATOR);
-		fgSubMenu.AppendMenuW(MF_STRING | (g_cfg.fgPerformance ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_FG_PERF, L"性能模式 (Performance)");
-		fgSubMenu.AppendMenuW(MF_STRING | (g_cfg.hdrSupport ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_FG_HDR, L"HDR 支持");
+		fgSubMenu.AppendMenuW(MF_STRING | (g_cfg.fgPerformance ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_FG_PERF, L"\u6027\u80FD\u6A21\u5F0F (Performance)");
+		fgSubMenu.AppendMenuW(MF_STRING | (g_cfg.hdrSupport ? MF_CHECKED : MF_UNCHECKED), ID_LSFG_FG_HDR, L"HDR \u652F\u6301");
 		fgSubMenu.AppendMenuW(MF_SEPARATOR);
-		fgSubMenu.AppendMenuW(MF_STRING, ID_LSFG_FG_MORE_DLG, L"更多补帧参数...");
+		fgSubMenu.AppendMenuW(MF_STRING, ID_LSFG_FG_MORE_DLG, L"\u66F4\u591A\u8865\u5E27\u53C2\u6570...");
 
 		// Upscaling submenu
-		srSubMenu.AppendMenuW(MF_STRING | (g_cfg.srType == 0 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_OFF,     L"关闭 (由 MPC-BE 渲染器缩放)");
+		srSubMenu.AppendMenuW(MF_STRING | (g_cfg.srType == 0 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_OFF,     L"\u5173\u95ED (\u7531 MPC-BE \u6E32\u67D3\u5668\u7F29\u653E)");
 		srSubMenu.AppendMenuW(MF_STRING | (g_cfg.srType == 1 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_LS1,     L"LS1");
 		srSubMenu.AppendMenuW(MF_STRING | (g_cfg.srType == 2 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_FSR,     L"AMD FSR");
 		srSubMenu.AppendMenuW(MF_STRING | (g_cfg.srType == 6 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_ANIME4K, L"Anime4K");
@@ -904,13 +903,10 @@ namespace Lsfg {
 		srSubMenu.AppendMenuW(MF_STRING | (g_cfg.srType == 4 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_SGSR,    L"Snapdragon SGSR");
 		srSubMenu.AppendMenuW(MF_STRING | (g_cfg.srType == 5 ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_CAS,     L"Bicubic CAS");
 		srSubMenu.AppendMenuW(MF_SEPARATOR);
-		srSubMenu.AppendMenuW(MF_STRING | (!g_cfg.srFitScreen ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_FIT_1TO1,   L"窗口输出: 保持原尺寸 (1:1)");
-		srSubMenu.AppendMenuW(MF_STRING | (g_cfg.srFitScreen  ? (MFT_RADIOCHECK | MF_CHECKED) : 0), ID_LSFG_SR_FIT_SCREEN, L"窗口输出: 等比放大至全屏");
-		srSubMenu.AppendMenuW(MF_SEPARATOR);
-		srSubMenu.AppendMenuW(MF_STRING, ID_LSFG_SR_MORE_DLG, L"更多超分参数...");
+		srSubMenu.AppendMenuW(MF_STRING, ID_LSFG_SR_MORE_DLG, L"\u66F4\u591A\u8D85\u5206\u53C2\u6570...");
 
-		menu.AppendMenuW(MF_POPUP, reinterpret_cast<UINT_PTR>(fgSubMenu.Detach()), L"补帧设置");
-		menu.AppendMenuW(MF_POPUP, reinterpret_cast<UINT_PTR>(srSubMenu.Detach()), L"超分设置");
+		menu.AppendMenuW(MF_POPUP, reinterpret_cast<UINT_PTR>(fgSubMenu.Detach()), L"\u8865\u5E27\u8BBE\u7F6E");
+		menu.AppendMenuW(MF_POPUP, reinterpret_cast<UINT_PTR>(srSubMenu.Detach()), L"\u8D85\u5206\u8BBE\u7F6E");
 	}
 
 	bool HandleCommand(UINT nID, CWnd* pParent, CStringW& outOsdMsg, bool& outNeedResync)
@@ -941,7 +937,7 @@ namespace Lsfg {
 				if (ok) {
 					g_cfg = tmp;
 					SaveConfigLocked();
-					outOsdMsg = L"小黄鸭: " + FormatBadgeLocked(true);
+					outOsdMsg = L"\u5C0F\u9EC4\u9E2D: " + FormatBadgeLocked(true);
 					outNeedResync = true;
 				} else if (g_cfg.bEnabled) {
 					outNeedResync = true;
@@ -958,25 +954,34 @@ namespace Lsfg {
 				if (!EnsureDllLoadedLocked(reason)) {
 					g_cfg.bEnabled = false;
 					SaveConfigLocked();
-					outOsdMsg = L"小黄鸭启动失败: " + reason;
+					outOsdMsg = L"\u5C0F\u9EC4\u9E2D\u542F\u52A8\u5931\u8D25: " + reason;
 					return true;
 				}
 				g_cfg.bEnabled = true;
 				SaveConfigLocked();
-				outOsdMsg = L"小黄鸭已开启: " + FormatBadgeLocked(true);
+				outOsdMsg = L"\u5C0F\u9EC4\u9E2D\u5DF2\u5F00\u542F: " + FormatBadgeLocked(true);
 			} else {
 				g_cfg.bEnabled = false;
 				DeactivateLocked();
 				SaveConfigLocked();
-				outOsdMsg = L"小黄鸭已关闭";
+				outOsdMsg = L"\u5C0F\u9EC4\u9E2D\u5DF2\u5173\u95ED";
 			}
+			outNeedResync = true;
+			return true;
+
+		case ID_LSFG_TOGGLE_FSONLY:
+			g_cfg.bFullscreenOnly = !g_cfg.bFullscreenOnly;
+			SaveConfigLocked();
+			outOsdMsg = g_cfg.bFullscreenOnly
+				? L"\u5C0F\u9EC4\u9E2D: \u4EC5\u5168\u5C4F\u64AD\u653E\u65F6\u6FC0\u6D3B"
+				: L"\u5C0F\u9EC4\u9E2D: \u7A97\u53E3\u4E0E\u5168\u5C4F\u5747\u6FC0\u6D3B (\u81EA\u52A8\u94FA\u6EE1\u5C4F\u5E55)";
 			outNeedResync = true;
 			return true;
 
 		case ID_LSFG_TOGGLE_DRAWFPS:
 			g_cfg.drawFps = !g_cfg.drawFps;
 			SaveConfigLocked();
-			outOsdMsg = g_cfg.drawFps ? L"小黄鸭: 已显示实时帧率" : L"小黄鸭: 已隐藏实时帧率";
+			outOsdMsg = g_cfg.drawFps ? L"\u5C0F\u9EC4\u9E2D: \u5DF2\u663E\u793A\u5B9E\u65F6\u5E27\u7387" : L"\u5C0F\u9EC4\u9E2D: \u5DF2\u9690\u85CF\u5B9E\u65F6\u5E27\u7387";
 			outNeedResync = true;
 			return true;
 
@@ -1033,14 +1038,12 @@ namespace Lsfg {
 		case ID_LSFG_SR_SGSR:    g_cfg.srType = 4; break;
 		case ID_LSFG_SR_CAS:     g_cfg.srType = 5; break;
 		case ID_LSFG_SR_ANIME4K: g_cfg.srType = 6; break;
-		case ID_LSFG_SR_FIT_1TO1:   g_cfg.srFitScreen = false; break;
-		case ID_LSFG_SR_FIT_SCREEN: g_cfg.srFitScreen = true;  break;
 		default:
 			return false;
 		}
 
 		SaveConfigLocked();
-		outOsdMsg = L"小黄鸭: " + FormatBadgeLocked(true);
+		outOsdMsg = L"\u5C0F\u9EC4\u9E2D: " + FormatBadgeLocked(true);
 		outNeedResync = true;
 		return true;
 	}
@@ -1058,6 +1061,7 @@ namespace Lsfg {
 		pCmdUI->Enable(TRUE);
 		switch (id) {
 		case ID_LSFG_TOGGLE_ENABLE:  pCmdUI->SetCheck(g_cfg.bEnabled); break;
+		case ID_LSFG_TOGGLE_FSONLY:  pCmdUI->SetCheck(g_cfg.bFullscreenOnly); break;
 		case ID_LSFG_TOGGLE_DRAWFPS: pCmdUI->SetCheck(g_cfg.drawFps); break;
 		case ID_LSFG_FG_TARGET_60:   pCmdUI->SetRadio(bFgOn && bAdaptive && g_cfg.fgTargetPreset == 60); break;
 		case ID_LSFG_FG_TARGET_120:  pCmdUI->SetRadio(bFgOn && bAdaptive && g_cfg.fgTargetPreset == 120); break;
@@ -1077,8 +1081,6 @@ namespace Lsfg {
 		case ID_LSFG_SR_SGSR:        pCmdUI->SetRadio(g_cfg.srType == 4); break;
 		case ID_LSFG_SR_CAS:         pCmdUI->SetRadio(g_cfg.srType == 5); break;
 		case ID_LSFG_SR_ANIME4K:     pCmdUI->SetRadio(g_cfg.srType == 6); break;
-		case ID_LSFG_SR_FIT_1TO1:    pCmdUI->SetRadio(!g_cfg.srFitScreen); break;
-		case ID_LSFG_SR_FIT_SCREEN:  pCmdUI->SetRadio(g_cfg.srFitScreen); break;
 		default: break;
 		}
 	}
@@ -1089,13 +1091,14 @@ namespace Lsfg {
 		DeactivateLocked();
 	}
 
-	void SyncPlaybackState(HWND hMainWnd, HWND hVideoViewWnd, bool bPlayingVideo, bool bFullScreen, bool bForceRestart)
+	void SyncPlaybackState(HWND hMainWnd, HWND hVideoViewWnd, const RECT* pVideoScreenRect, bool bPlayingVideo, bool bFullScreen, bool bForceRestart)
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
 
 		const bool bWantActive =
 			g_cfg.bEnabled
 			&& (g_cfg.fgType != 0 || g_cfg.srType != 0)
+			&& (!g_cfg.bFullscreenOnly || bFullScreen)
 			&& bPlayingVideo
 			&& !g_modalSuspended.load()
 			&& ::IsWindow(hMainWnd)
@@ -1121,7 +1124,10 @@ namespace Lsfg {
 		geom.bFullScreen = bFullScreen;
 		geom.hMon = ::MonitorFromWindow(hMainWnd, MONITOR_DEFAULTTONEAREST);
 
-		if (::IsWindow(hVideoViewWnd)) {
+		if (bFullScreen) {
+			// Fullscreen mode: capture full monitor frame 1:1 so seekbar, OSD, and black-bar subtitles stay visible
+			geom.cropLeft = geom.cropTop = geom.cropRight = geom.cropBottom = 0;
+		} else {
 			RECT rcClient = {};
 			::GetClientRect(hMainWnd, &rcClient);
 			POINT ptTL = { rcClient.left, rcClient.top };
@@ -1129,19 +1135,28 @@ namespace Lsfg {
 			::ClientToScreen(hMainWnd, &ptTL);
 			::ClientToScreen(hMainWnd, &ptBR);
 
-			RECT rcView = {};
-			::GetWindowRect(hVideoViewWnd, &rcView);
+			RECT rcTarget = {};
+			bool hasTarget = false;
+			if (pVideoScreenRect && pVideoScreenRect->right > pVideoScreenRect->left && pVideoScreenRect->bottom > pVideoScreenRect->top) {
+				rcTarget = *pVideoScreenRect;
+				hasTarget = true;
+			} else if (::IsWindow(hVideoViewWnd)) {
+				::GetWindowRect(hVideoViewWnd, &rcTarget);
+				hasTarget = true;
+			}
 
-			geom.cropLeft   = std::max(0L, rcView.left - ptTL.x);
-			geom.cropTop    = std::max(0L, rcView.top - ptTL.y);
-			geom.cropRight  = std::max(0L, ptBR.x - rcView.right);
-			geom.cropBottom = std::max(0L, ptBR.y - rcView.bottom);
+			if (hasTarget) {
+				geom.cropLeft   = std::max(0L, rcTarget.left - ptTL.x);
+				geom.cropTop    = std::max(0L, rcTarget.top - ptTL.y);
+				geom.cropRight  = std::max(0L, ptBR.x - rcTarget.right);
+				geom.cropBottom = std::max(0L, ptBR.y - rcTarget.bottom);
 
-			const LONG remW = (ptBR.x - ptTL.x) - geom.cropLeft - geom.cropRight;
-			const LONG remH = (ptBR.y - ptTL.y) - geom.cropTop - geom.cropBottom;
-			if (remW < 64 || remH < 64) {
-				DeactivateLocked();
-				return;
+				const LONG remW = (ptBR.x - ptTL.x) - geom.cropLeft - geom.cropRight;
+				const LONG remH = (ptBR.y - ptTL.y) - geom.cropTop - geom.cropBottom;
+				if (remW < 64 || remH < 64) {
+					DeactivateLocked();
+					return;
+				}
 			}
 		}
 

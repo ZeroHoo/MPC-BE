@@ -271,6 +271,7 @@ class CMainFrame : public CFrameWnd, public CDropTarget, public CDPI
 	CMenu m_PanScanMenu;
 	CMenu m_ShadersMenu;
 	CMenu m_lsfgMenu;
+	CRect m_lsfgActiveVideoRect;
 	CMenu m_AfterPlaybackMenu;
 	CMenu m_NavigateMenu;
 

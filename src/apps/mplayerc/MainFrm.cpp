@@ -9117,8 +9117,16 @@ void CMainFrame::SyncLsfgState(bool bDelayed, bool bForceRestart)
 		SetTimer(TIMER_LSFG_SYNC, 150, nullptr);
 		return;
 	}
-	const bool bPlayingVideo = (m_eMediaLoadState == MLS_LOADED && !m_bAudioOnly && GetMediaState() == State_Running);
-	Lsfg::SyncPlaybackState(m_hWnd, m_wndView.GetSafeHwnd(), bPlayingVideo, m_bFullScreen, bForceRestart);
+	RECT rcVidScreen = {};
+	const RECT* pVidScreen = nullptr;
+	if (!m_bFullScreen && !m_lsfgActiveVideoRect.IsRectEmpty() && ::IsWindow(m_wndView.GetSafeHwnd())) {
+		CRect rcTmp = m_lsfgActiveVideoRect;
+		m_wndView.ClientToScreen(&rcTmp);
+		rcVidScreen = rcTmp;
+		pVidScreen = &rcVidScreen;
+	}
+	const bool bPlayingVideo = (m_eMediaLoadState == MLS_LOADED && !m_bAudioOnly && !IsD3DFullScreenMode() && GetMediaState() == State_Running);
+	Lsfg::SyncPlaybackState(m_hWnd, m_wndView.GetSafeHwnd(), pVidScreen, bPlayingVideo, m_bFullScreen, bForceRestart);
 }
 
 void CMainFrame::OnLsfgCommand(UINT nID)
@@ -11730,6 +11738,8 @@ void CMainFrame::MoveVideoWindow(bool bShowStats/* = false*/, bool bForcedSetVid
 			}
 		}
 
+		m_lsfgActiveVideoRect.IntersectRect(&rVid, &rWnd);
+
 		if (Lsfg::IsEnabled()) {
 			SyncLsfgState(true);
 		}
@@ -11755,6 +11765,7 @@ void CMainFrame::MoveVideoWindow(bool bShowStats/* = false*/, bool bForcedSetVid
 		}
 	} else {
 		m_wndView.SetVideoRect();
+		m_lsfgActiveVideoRect.SetRectEmpty();
 	}
 }
 
@@ -14856,6 +14867,7 @@ void CMainFrame::CloseMediaPrivate()
 	Content::Online::Clear();
 	WebDav::CleanupTempFiles();
 	Lsfg::SuspendTemporary();
+	m_lsfgActiveVideoRect.SetRectEmpty();
 
 	if (m_pMC) {
 		if (GetPlaybackMode() == PM_FILE && m_clsidCAP == CLSID_EVRAllocatorPresenter) {

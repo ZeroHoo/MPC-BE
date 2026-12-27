@@ -42,8 +42,8 @@ namespace {
 	constexpr WORD IDC_SD_WD_PASS        = 4109;
 	constexpr WORD IDC_SD_WD_TEST        = 4110;
 
-	constexpr LPCWSTR kDefaultTitlePlaylist = L"新建列表";
-	constexpr LPCWSTR kDefaultTitleFolder   = L"本地目录";
+	constexpr LPCWSTR kDefaultTitlePlaylist = L"\u65B0\u5EFA\u5217\u8868";
+	constexpr LPCWSTR kDefaultTitleFolder   = L"\u672C\u5730\u76EE\u5F55";
 	constexpr LPCWSTR kDefaultTitleWebDav   = L"Alist";
 
 	// Lightweight helper to build DWORD-aligned in-memory Win32 DLGTEMPLATE buffers
@@ -358,10 +358,10 @@ namespace {
 				if (SUCCEEDED(hr)) {
 					::SetDlgItemTextW(hDlg, IDC_SD_WD_URL, url);
 					CStringW okMsg;
-					okMsg.Format(L"连接成功！\n目录地址: %s", url.GetString());
-					::MessageBoxW(hDlg, okMsg, L"数据源连接测试", MB_OK | MB_ICONINFORMATION);
+					okMsg.Format(L"\u8FDE\u63A5\u6210\u529F\uFF01\n\u76EE\u5F55\u5730\u5740: %s", url.GetString());
+					::MessageBoxW(hDlg, okMsg, L"\u6570\u636E\u6E90\u8FDE\u63A5\u6D4B\u8BD5", MB_OK | MB_ICONINFORMATION);
 				} else {
-					::MessageBoxW(hDlg, errMsg, L"数据源连接测试", MB_OK | MB_ICONERROR);
+					::MessageBoxW(hDlg, errMsg, L"\u6570\u636E\u6E90\u8FDE\u63A5\u6D4B\u8BD5", MB_OK | MB_ICONERROR);
 				}
 				return TRUE;
 			}
@@ -389,7 +389,7 @@ namespace {
 					}
 					if (!folderPath.IsEmpty() && !::PathFileExistsW(folderPath)) {
 						DarkTheme::CDarkMessageBoxHook darkMsg;
-						if (::MessageBoxW(hDlg, L"指定路径当前无法访问，是否仍然保存？", L"文件夹导航", MB_YESNO | MB_ICONWARNING) != IDYES) {
+						if (::MessageBoxW(hDlg, L"\u6307\u5B9A\u8DEF\u5F84\u5F53\u524D\u65E0\u6CD5\u8BBF\u95EE\uFF0C\u662F\u5426\u4ECD\u7136\u4FDD\u5B58\uFF1F", L"\u6587\u4EF6\u5939\u5BFC\u822A", MB_YESNO | MB_ICONWARNING) != IDYES) {
 							::SetFocus(::GetDlgItem(hDlg, IDC_SD_FOLDER_PATH));
 							return TRUE;
 						}
@@ -412,7 +412,7 @@ namespace {
 
 				if (url.IsEmpty()) {
 					DarkTheme::CDarkMessageBoxHook darkMsg;
-					::MessageBoxW(hDlg, L"请输入 WebDAV 或 HTTP 目录地址。", L"数据源设置", MB_OK | MB_ICONWARNING);
+					::MessageBoxW(hDlg, L"\u8BF7\u8F93\u5165 WebDAV \u6216 HTTP \u76EE\u5F55\u5730\u5740\u3002", L"\u6570\u636E\u6E90\u8BBE\u7F6E", MB_OK | MB_ICONWARNING);
 					::SetFocus(::GetDlgItem(hDlg, IDC_SD_WD_URL));
 					return TRUE;
 				}
@@ -426,8 +426,8 @@ namespace {
 				if (FAILED(hr)) {
 					DarkTheme::CDarkMessageBoxHook darkMsg;
 					CStringW askMsg;
-					askMsg.Format(L"连接测试未通过：\n%s\n\n是否仍然保存该数据源？", errMsg.GetString());
-					if (::MessageBoxW(hDlg, askMsg, L"数据源设置", MB_YESNO | MB_ICONWARNING) != IDYES) {
+					askMsg.Format(L"\u8FDE\u63A5\u6D4B\u8BD5\u672A\u901A\u8FC7\uFF1A\n%s\n\n\u662F\u5426\u4ECD\u7136\u4FDD\u5B58\u8BE5\u6570\u636E\u6E90\uFF1F", errMsg.GetString());
+					if (::MessageBoxW(hDlg, askMsg, L"\u6570\u636E\u6E90\u8BBE\u7F6E", MB_YESNO | MB_ICONWARNING) != IDYES) {
 						return TRUE;
 					}
 					if (url.Find(L"://") < 0) {
@@ -529,31 +529,31 @@ namespace WebDavUi {
 		}
 
 		DlgTemplateBuilder b;
-		b.Begin(300, 196, inoutCfg.bEditExisting ? L"编辑播放数据源 (专辑)" : L"新建播放数据源 (专辑)");
+		b.Begin(300, 196, inoutCfg.bEditExisting ? L"\u7F16\u8F91\u64AD\u653E\u6570\u636E\u6E90 (\u4E13\u8F91)" : L"\u65B0\u5EFA\u64AD\u653E\u6570\u636E\u6E90 (\u4E13\u8F91)");
 
-		b.AddLabel(10, 13, 46, 10, L"专辑名称:");
+		b.AddLabel(10, 13, 46, 10, L"\u4E13\u8F91\u540D\u79F0:");
 		b.AddEdit(IDC_SD_TITLE, 58, 10, 232, 14);
 
-		b.AddRadioButton(IDC_SD_KIND_PLAYLIST, 12, 34, 270, 12, L"普通播放列表 (可拖入本地文件或网络链接)", WS_GROUP);
+		b.AddRadioButton(IDC_SD_KIND_PLAYLIST, 12, 34, 270, 12, L"\u666E\u901A\u64AD\u653E\u5217\u8868 (\u53EF\u62D6\u5165\u672C\u5730\u6587\u4EF6\u6216\u7F51\u7EDC\u94FE\u63A5)", WS_GROUP);
 
-		b.AddRadioButton(IDC_SD_KIND_FOLDER, 12, 54, 270, 12, L"文件夹导航 (本地磁盘 / 局域网 SMB 共享)");
-		b.AddLabel(26, 72, 26, 10, L"路径:");
+		b.AddRadioButton(IDC_SD_KIND_FOLDER, 12, 54, 270, 12, L"\u6587\u4EF6\u5939\u5BFC\u822A (\u672C\u5730\u78C1\u76D8 / \u5C40\u57DF\u7F51 SMB \u5171\u4EAB)");
+		b.AddLabel(26, 72, 26, 10, L"\u8DEF\u5F84:");
 		b.AddEdit(IDC_SD_FOLDER_PATH, 54, 69, 184, 14);
-		b.AddButton(IDC_SD_FOLDER_BROWSE, 242, 68, 48, 15, L"浏览...");
-		b.AddLabel(54, 86, 236, 10, L"留空显示此电脑全部磁盘；支持 \\\\192.168.1.1\\share");
+		b.AddButton(IDC_SD_FOLDER_BROWSE, 242, 68, 48, 15, L"\u6D4F\u89C8...");
+		b.AddLabel(54, 86, 236, 10, L"\u7559\u7A7A\u663E\u793A\u6B64\u7535\u8111\u5168\u90E8\u78C1\u76D8\uFF1B\u652F\u6301 \\\\192.168.1.1\\share");
 
-		b.AddRadioButton(IDC_SD_KIND_WEBDAV, 12, 104, 270, 12, L"WebDAV / HTTP 目录 (Alist / OpenList / NAS)");
-		b.AddLabel(26, 122, 26, 10, L"地址:");
+		b.AddRadioButton(IDC_SD_KIND_WEBDAV, 12, 104, 270, 12, L"WebDAV / HTTP \u76EE\u5F55 (Alist / OpenList / NAS)");
+		b.AddLabel(26, 122, 26, 10, L"\u5730\u5740:");
 		b.AddEdit(IDC_SD_WD_URL, 54, 119, 236, 14);
-		b.AddLabel(54, 136, 236, 10, L"Alist/OpenList 自动识别 /dav；兼容 HTTP 公开目录");
-		b.AddLabel(26, 153, 26, 10, L"账号:");
+		b.AddLabel(54, 136, 236, 10, L"Alist/OpenList \u81EA\u52A8\u8BC6\u522B /dav\uFF1B\u517C\u5BB9 HTTP \u516C\u5F00\u76EE\u5F55");
+		b.AddLabel(26, 153, 26, 10, L"\u8D26\u53F7:");
 		b.AddEdit(IDC_SD_WD_USER, 54, 150, 96, 14);
-		b.AddLabel(162, 153, 26, 10, L"密码:");
+		b.AddLabel(162, 153, 26, 10, L"\u5BC6\u7801:");
 		b.AddEdit(IDC_SD_WD_PASS, 190, 150, 100, 14, ES_PASSWORD);
 
-		b.AddButton(IDC_SD_WD_TEST, 10, 174, 62, 15, L"测试连接");
-		b.AddButton(IDOK, 182, 174, 52, 15, L"确定", BS_DEFPUSHBUTTON);
-		b.AddButton(IDCANCEL, 238, 174, 52, 15, L"取消");
+		b.AddButton(IDC_SD_WD_TEST, 10, 174, 62, 15, L"\u6D4B\u8BD5\u8FDE\u63A5");
+		b.AddButton(IDOK, 182, 174, 52, 15, L"\u786E\u5B9A", BS_DEFPUSHBUTTON);
+		b.AddButton(IDCANCEL, 238, 174, 52, 15, L"\u53D6\u6D88");
 
 		SourceDlgState state;
 		state.cfg = &inoutCfg;
@@ -599,20 +599,20 @@ namespace WebDavUi {
 		state.remember = outRemember;
 
 		DlgTemplateBuilder b;
-		b.Begin(230, 108, L"WebDAV 身份验证");
+		b.Begin(230, 108, L"WebDAV \u8EAB\u4EFD\u9A8C\u8BC1");
 
 		b.AddItem(0x0082, IDC_WD_URL, SS_LEFT | SS_PATHELLIPSIS, 10, 10, 210, 12, L"");
 
-		b.AddLabel(10, 30, 48, 10, L"用户名:");
+		b.AddLabel(10, 30, 48, 10, L"\u7528\u6237\u540D:");
 		b.AddEdit(IDC_WD_USER, 62, 27, 158, 14);
 
-		b.AddLabel(10, 50, 48, 10, L"密码:");
+		b.AddLabel(10, 50, 48, 10, L"\u5BC6\u7801:");
 		b.AddEdit(IDC_WD_PASS, 62, 47, 158, 14, ES_PASSWORD);
 
-		b.AddCheckBox(IDC_WD_REMEMBER, 62, 66, 158, 12, L"记住密码");
+		b.AddCheckBox(IDC_WD_REMEMBER, 62, 66, 158, 12, L"\u8BB0\u4F4F\u5BC6\u7801");
 
-		b.AddButton(IDOK, 112, 86, 52, 15, L"确定", BS_DEFPUSHBUTTON);
-		b.AddButton(IDCANCEL, 168, 86, 52, 15, L"取消");
+		b.AddButton(IDOK, 112, 86, 52, 15, L"\u786E\u5B9A", BS_DEFPUSHBUTTON);
+		b.AddButton(IDCANCEL, 168, 86, 52, 15, L"\u53D6\u6D88");
 
 		HWND hParent = ::GetActiveWindow();
 		if (!hParent && AfxGetMainWnd()) {
@@ -635,11 +635,11 @@ namespace WebDavUi {
 		return WebDav::AuthPromptResult::Cancel;
 	}
 
-	LPCWSTR GetToolbarPlaylistTooltip()  { return L"播放列表 / 数据源（左键展开收起 | 右键近期播放与添加）"; }
-	LPCWSTR GetMenuToggleSidebarText()   { return L"显示播放列表 / 数据源侧边栏"; }
-	LPCWSTR GetMenuAddSourceText()       { return L"添加播放数据源 (WebDAV / HTTP / 本地)..."; }
-	LPCWSTR GetMenuEditSourceText()      { return L"编辑当前数据源 (专辑) 设置..."; }
-	LPCWSTR GetMenuRefreshDirText()      { return L"刷新当前目录"; }
-	LPCWSTR GetMenuHistoryWindowText()   { return L"打开近期播放历史窗口..."; }
-	LPCWSTR GetMenuEmptyHistoryText()    { return L"（暂无近期播放记录）"; }
+	LPCWSTR GetToolbarPlaylistTooltip()  { return L"\u64AD\u653E\u5217\u8868 / \u6570\u636E\u6E90\uFF08\u5DE6\u952E\u5C55\u5F00\u6536\u8D77 | \u53F3\u952E\u8FD1\u671F\u64AD\u653E\u4E0E\u6DFB\u52A0\uFF09"; }
+	LPCWSTR GetMenuToggleSidebarText()   { return L"\u663E\u793A\u64AD\u653E\u5217\u8868 / \u6570\u636E\u6E90\u4FA7\u8FB9\u680F"; }
+	LPCWSTR GetMenuAddSourceText()       { return L"\u6DFB\u52A0\u64AD\u653E\u6570\u636E\u6E90 (WebDAV / HTTP / \u672C\u5730)..."; }
+	LPCWSTR GetMenuEditSourceText()      { return L"\u7F16\u8F91\u5F53\u524D\u6570\u636E\u6E90 (\u4E13\u8F91) \u8BBE\u7F6E..."; }
+	LPCWSTR GetMenuRefreshDirText()      { return L"\u5237\u65B0\u5F53\u524D\u76EE\u5F55"; }
+	LPCWSTR GetMenuHistoryWindowText()   { return L"\u6253\u5F00\u8FD1\u671F\u64AD\u653E\u5386\u53F2\u7A97\u53E3..."; }
+	LPCWSTR GetMenuEmptyHistoryText()    { return L"\uFF08\u6682\u65E0\u8FD1\u671F\u64AD\u653E\u8BB0\u5F55\uFF09"; }
 }

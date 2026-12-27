@@ -583,7 +583,7 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 
 				dc.Detach();
 			}
-			lr |= CDRF_NOTIFYITEMDRAW;
+			lr |= CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
 			break;
 		case CDDS_ITEMPREPAINT:
 			lr |= TBCDRF_NOETCHEDEFFECT;
@@ -594,7 +594,7 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 			lr |= CDRF_NOTIFYPOSTPAINT;
 			lr |= CDRF_NOTIFYITEMDRAW;
 			break;
-		case CDDS_ITEMPOSTPAINT:
+		case CDDS_ITEMPOSTPAINT: {
 			CDC dc;
 			dc.Attach(pTBCD->nmcd.hdc);
 
@@ -648,6 +648,25 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 				}
 			}
 
+			dc.Detach();
+
+			lr |= CDRF_SKIPDEFAULT;
+			break;
+		}
+		case CDDS_POSTPAINT: {
+			CDC dc;
+			dc.Attach(pTBCD->nmcd.hdc);
+
+			CRect rSep;
+			GetItemRect(11, &rSep);
+			if (m_pMainFrame->m_BackGroundGradient.Size()) {
+				m_pMainFrame->m_BackGroundGradient.Paint(&dc, rSep, 21, s.nThemeBrightness, m_crBackground.R, m_crBackground.G, m_crBackground.B);
+			} else {
+				tvBackground[0].x = rSep.left; tvBackground[0].y = rSep.top;
+				tvBackground[1].x = rSep.right; tvBackground[1].y = rSep.bottom;
+				dc.GradientFill(tvBackground, 2, &gr, 1, GRADIENT_FILL_RECT_V);
+			}
+
 			DrawPlaylistButton(dc);
 
 			if (bGPUIconShow) {
@@ -665,7 +684,7 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 					m_bGPUIconShow = true;
 
 					const int xLeft = gpuRightLimit - m_nGPUIconWidth;
-					const int yTop  = r.CenterPoint().y - (m_nGPUIconHeight / 2);
+					const int yTop  = rSep.CenterPoint().y - (m_nGPUIconHeight / 2);
 					m_GPUIconRect.SetRect(xLeft, yTop, xLeft + m_nGPUIconWidth, yTop + m_nGPUIconHeight);
 
 					DrawIconEx(dc.m_hDC, xLeft, yTop, m_hGPUIcon, 0, 0, 0, nullptr, DI_NORMAL);
@@ -673,9 +692,9 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 			}
 
 			dc.Detach();
-
 			lr |= CDRF_SKIPDEFAULT;
 			break;
+		}
 		}
 	} else {
 		switch(pTBCD->nmcd.dwDrawStage)
@@ -692,13 +711,13 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 				dc.FillSolidRect(r, GetSysColor(COLOR_BTNFACE));
 				dc.Detach();
 			}
-			lr |= CDRF_NOTIFYITEMDRAW;
+			lr |= CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
 			break;
 		case CDDS_ITEMPREPAINT:
 			lr |= CDRF_NOTIFYPOSTPAINT;
 			lr |= CDRF_NOTIFYITEMDRAW;
 			break;
-		case CDDS_ITEMPOSTPAINT:
+		case CDDS_ITEMPOSTPAINT: {
 			CDC dc;
 			dc.Attach(pTBCD->nmcd.hdc);
 			CRect r;
@@ -708,12 +727,22 @@ void CPlayerToolBar::OnCustomDraw(NMHDR *pNMHDR, LRESULT *pResult)
 				dc.FillSolidRect(r, GetSysColor(COLOR_BTNFACE));
 			}
 
-			DrawPlaylistButton(dc);
-
 			dc.Detach();
 
 			lr |= CDRF_SKIPDEFAULT;
 			break;
+		}
+		case CDDS_POSTPAINT: {
+			CDC dc;
+			dc.Attach(pTBCD->nmcd.hdc);
+			CRect rSep;
+			GetItemRect(11, &rSep);
+			dc.FillSolidRect(rSep, GetSysColor(COLOR_BTNFACE));
+			DrawPlaylistButton(dc);
+			dc.Detach();
+			lr |= CDRF_SKIPDEFAULT;
+			break;
+		}
 		}
 	}
 
@@ -877,10 +906,12 @@ void CPlayerToolBar::DrawPlaylistButton(CDC& dc)
 			rcIcon.top + spanY / 2,
 			rcIcon.bottom - barH
 		};
+		const COLORREF oldBkColor = dc.GetBkColor();
 		for (int y : ys) {
 			dc.FillSolidRect(rcIcon.left, y, dotW, barH, crIcon);
 			dc.FillSolidRect(xBar, y, rcIcon.right - xBar, barH, crIcon);
 		}
+		dc.SetBkColor(oldBkColor);
 	}
 }
 
